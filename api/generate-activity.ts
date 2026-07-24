@@ -24,28 +24,17 @@ import { skillDiscipline } from '../data/nesa-courses.js';
 import { currentYearLevelFromGraduationYear } from '../data/nesa-reference.js';
 import { familyForSubjectType, dimensionsForFamily, TAXONOMY_VERSION } from '../data/skill-taxonomy.js';
 import { buildActivitySystemPrompt, buildMathsActivitySystemPrompt, buildActivityUserPrompt, buildMathsReskinVerifySystemPrompt, buildMathsReskinVerifyUserPrompt } from '../prompts/lesson-builder-system.js';
+import {
+  safeExtension,
+  safeMathsReskin,
+  safeScaffolding,
+  safeStudentFocus,
+} from '../lib/lesson-activity-safety.js';
 
 const MODEL = 'claude-sonnet-5';
 
 // Shape returned to the student (teacher-facing fields intentionally absent).
 const MAIN_ACTIVITY = { is_differentiated: false, activity: null };
-
-// student_focus is shown RAW to the student and must be an invitation, never a
-// deficit diagnosis. The prompt says so, but there's no verifier on the writing
-// path — so this is the backstop: if a focus line reads as a diagnosis (level/
-// band words, "because you…", "weakness", "you struggle/lack"), drop it rather
-// than show it. Blanking is safe — the student still gets the scaffolding and the
-// main activity. False positives just lose one line; a false negative would put a
-// deficit label in front of a student.
-const DEFICIT_FRAMING_RE = /\bbecause you\b|\bweakness(es)?\b|\byou struggle\b|\byou'?re?\s+(weak|struggling)\b|\byou lack\b|\bdeficit\b|\bband\s*\d|\b(emerging|developing|consolidating|secure|extending)\s+level\b/i;
-
-function safeStudentFocus(text: string): string {
-  if (text && DEFICIT_FRAMING_RE.test(text)) {
-    console.warn('[lesson-builder] student_focus dropped — deficit-framed:', text.slice(0, 120));
-    return '';
-  }
-  return text;
-}
 
 export default withHandler({ methods: ['POST'], label: 'generate-activity' }, async (req, res, ctx) => {
   const user = ctx.user!;
@@ -154,6 +143,10 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
       tool: isMathsReskin ? DIFFERENTIATED_MATHS_ACTIVITY_TOOL : DIFFERENTIATED_ACTIVITY_TOOL,
       cacheSystem: true,
       label: isMathsReskin ? 'lesson-builder:maths-activity' : 'lesson-builder:activity',
+      // The maths question and difficulty label are load-bearing. An empty
+      // student focus or scaffolding array is valid, so those are bounded below
+      // rather than treated as required non-empty output.
+      requiredKeys: isMathsReskin ? ['question', 'difficulty'] : undefined,
     });
     value = result.value;
   } catch (err: any) {
@@ -161,12 +154,12 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
     return res.status(200).json(MAIN_ACTIVITY); // silent fallback
   }
 
-  const scaffolding = Array.isArray(value?.scaffolding) ? value.scaffolding.filter((s: any) => typeof s === 'string' && s.trim()) : [];
-  const studentFocus = safeStudentFocus(typeof value?.student_focus === 'string' ? value.student_focus : '');
+  const scaffolding = safeScaffolding(value?.scaffolding, isMathsReskin ? 3 : 4);
+  const studentFocus = safeStudentFocus(value?.student_focus);
 
   let activity: any;
   if (isMathsReskin) {
-    const reskinned = typeof value?.question === 'string' ? value.question.trim() : '';
+    const reskinned = safeMathsReskin(task.question, value?.question);
     const claimedDifficulty = ['easier', 'same', 'harder'].includes(value?.difficulty) ? value.difficulty : 'same';
 
     // Lock the main activity unchanged. Used whenever we can't produce a
@@ -196,6 +189,10 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
         : undefined;
       const verdict = await callTool<any>({
         client: verifyClient,
+        // Keep the verifier provider-independent from the production primary
+        // generator. Anthropic is the deliberately narrow specialist boundary;
+        // if it is unavailable, the student gets the original question.
+        provider: 'anthropic',
         model: MODEL,
         max_tokens: 1024,
         system: buildMathsReskinVerifySystemPrompt({ course: task.course || null, yearLevel }),
@@ -210,6 +207,13 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
         }),
         tool: MATHS_RESKIN_VERIFY_TOOL,
         label: 'lesson-builder:maths-verify',
+        requiredKeys: [
+          'worked_solution',
+          'solvable',
+          'method_matches',
+          'difficulty_appropriate',
+          'reason',
+        ],
       });
       const v = verdict.value || {};
       const passed = v.solvable === true && v.method_matches === true && v.difficulty_appropriate === true;
@@ -229,7 +233,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
       scaffolding,
     };
   } else {
-    const extension = typeof value?.extension === 'string' ? value.extension : '';
+    const extension = safeExtension(value?.extension);
     // Empty-activity guard: if nothing differentiating survived (no focus after
     // the tone strip, no scaffolding, no extension), deliver the MAIN activity
     // rather than a "Your focus for this task" banner with nothing under it.
@@ -245,13 +249,19 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
   }
 
   const sourceCount = rows.reduce((m, r) => Math.max(m, r.observation_count), 0);
-  await supabase.from('task_activities').upsert({
+  const { error: storeErr } = await supabase.from('task_activities').upsert({
     task_id, student_id: user.id,
     activity,
     is_differentiated: true,
     source_submission_count: sourceCount,
     taxonomy_version: TAXONOMY_VERSION,
   });
+  // Stability is part of correctness: never show a per-student variant unless
+  // the exact variant is locked for later feedback and teacher marking.
+  if (storeErr) {
+    captureError(storeErr, { stage: 'generate-activity:persist', task_id, user_id: user.id });
+    return res.status(200).json(MAIN_ACTIVITY);
+  }
 
   return res.status(200).json({ is_differentiated: true, activity });
 });

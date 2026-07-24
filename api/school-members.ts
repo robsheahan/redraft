@@ -86,7 +86,7 @@ export default withHandler({ methods: ['GET', 'POST', 'PUT', 'DELETE'], label: '
 
     // Reuse the allUsers list we already loaded above for role metadata.
     const metaByUser: Record<string, { metaRole: string | null }> = {};
-    allUsers.forEach(u => { metaByUser[u.id] = { metaRole: (u.user_metadata as any)?.role || null }; });
+    allUsers.forEach(u => { metaByUser[u.id] = { metaRole: (u.app_metadata as any)?.role || null }; });
 
     const members = [...ids].map(id => {
       const info = lookup[id] || { name: '(unknown)', email: '' };

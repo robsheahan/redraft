@@ -8,7 +8,7 @@
   <link rel="shortcut icon" href="/proofready/favicon.ico" />
   <link rel="apple-touch-icon" sizes="180x180" href="/proofready/apple-touch-icon.png" />
   <meta name="apple-mobile-web-app-title" content="Proof Ready" />
-  <link rel="manifest" href="/proofready/site.webmanifest" />
+  <link rel="manifest" href="/proofready/site.webmanifest" crossorigin="use-credentials" />
   <title>Class — ProofReady</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
@@ -205,6 +205,9 @@
 
       const drafts = tasks.filter(t => !t.published_at);
       const published = tasks.filter(t => t.published_at);
+      const tasksById = {};
+      tasks.forEach(function (t) { tasksById[t.id] = t; });
+      window.__classTasksById = tasksById;
 
       const archivedChip = c.archived_at ? '<span class="archived-chip">Archived</span>' : '';
 
@@ -361,6 +364,10 @@
     }
 
     async function setTaskPublished(id, publish) {
+      var task = window.__classTasksById && window.__classTasksById[id];
+      if (!publish && task && task.lti_line_item_url) {
+        if (!confirm('Unpublish this task in ProofReady?\n\nThe linked Canvas assignment will remain published until you change it separately in Canvas.')) return;
+      }
       try {
         var res = await authFetch('/api/task', {
           method: 'PUT',
@@ -375,7 +382,11 @@
     }
 
     async function deleteTaskFromList(id) {
-      if (!confirm('Delete this task? This also removes any submissions students have made for it. Can\'t be undone.')) return;
+      var task = window.__classTasksById && window.__classTasksById[id];
+      var canvasNote = task && task.lti_line_item_url
+        ? '\n\nThe linked Canvas assignment will remain. Remove it separately in Canvas if it should no longer be visible.'
+        : '';
+      if (!confirm('Delete this task? This also removes any submissions students have made for it. Can\'t be undone.' + canvasNote)) return;
       try {
         var res = await authFetch('/api/task', {
           method: 'DELETE',
@@ -383,6 +394,9 @@
         });
         var data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to delete task.');
+        if (data.canvas_assignment_retained) {
+          alert('ProofReady task deleted. The Canvas assignment was retained and must be removed separately in Canvas if no longer needed.');
+        }
         location.reload();
       } catch (err) {
         alert(err.message);

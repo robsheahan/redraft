@@ -93,7 +93,7 @@ async function main() {
 
   // Pick a teacher who: has role=teacher OR no role; has ≥1 class; NO school_members row.
   const teacherUser = allUsers.find(u => {
-    const r = u.user_metadata?.role;
+    const r = u.app_metadata?.role;
     if (r === 'student') return false;
     if (memberByUser[u.id]) return false;
     return (classesByTeacher[u.id] || []).length > 0;

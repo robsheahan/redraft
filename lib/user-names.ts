@@ -110,7 +110,7 @@ async function fetchViaListUsers(supabase: SupabaseClient): Promise<Record<strin
       map[u.id] = {
         name: pickName(meta, u.email),
         email: u.email || '',
-        role: ((u as any).app_metadata?.role ?? meta?.role) || null,
+        role: (u as any).app_metadata?.role || null,
         graduation_year: meta?.graduation_year != null ? String(meta.graduation_year) : null,
       };
     }

@@ -3,7 +3,7 @@ import { getSupabase } from '../lib/auth.js';
 import { withHandler } from '../lib/with-handler.js';
 import {
   resolveInsightsAccess,
-  getInScopeStudentIds,
+  getInScopeClassIds,
 } from '../lib/schools.js';
 import { getUserInfoBatch } from '../lib/user-names.js';
 import { isGlobalAdmin } from '../lib/admin.js';
@@ -46,9 +46,18 @@ export default withHandler({ methods: ['GET'], label: 'insights-students-search'
   if (!access) return res.status(404).json({ error: 'Not found' });
   const { schoolId, callerRole, restrictedFaculties } = access;
 
-  const inScope = new Set(await getInScopeStudentIds(
+  const inScopeClassIds = await getInScopeClassIds(
     supabase, callerRole, user.id, schoolId, restrictedFaculties,
-  ));
+  );
+  if (inScopeClassIds.length === 0) return res.status(200).json({ rows: [] });
+
+  const { data: inScopeMemberships } = await supabase
+    .from('class_members')
+    .select('student_id')
+    .in('class_id', inScopeClassIds);
+  const inScope = new Set(
+    (inScopeMemberships || []).map((row) => row.student_id).filter(Boolean) as string[],
+  );
   if (inScope.size === 0) return res.status(200).json({ rows: [] });
 
   // Substring match over the in-scope students only (RPC-backed batched
@@ -80,17 +89,17 @@ export default withHandler({ methods: ['GET'], label: 'insights-students-search'
   const { data: memberships } = await supabase
     .from('class_members')
     .select('student_id, class_id, classes(id, name, teacher_id)')
-    .in('student_id', ids);
+    .in('student_id', ids)
+    // A student can belong to classes at multiple schools. The service-role
+    // client bypasses RLS, so the enrichment must carry the same class scope as
+    // the search itself or a foreign class name leaks into class_summary.
+    .in('class_id', inScopeClassIds);
 
   const classNamesByStudent: Record<string, string[]> = {};
   (memberships || []).forEach((m: any) => {
     if (!m.student_id) return;
     const cls = m.classes;
     if (!cls) return;
-    // Caller-scope safety: a student shared between schools could surface a
-    // foreign class here. We don't filter on caller's classes because the
-    // student is already in-scope, and showing all their class names helps
-    // identify the right person in the dropdown.
     (classNamesByStudent[m.student_id] ||= []).push(cls.name || '');
   });
 

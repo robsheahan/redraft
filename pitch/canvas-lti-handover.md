@@ -138,7 +138,10 @@ The configuration above sets `"privacy_level": "public"`, which means each LTI l
 
 ## Security & data handling
 
-- **Data location:** Australian Supabase region (Sydney).
+- **Data location:** application functions and Supabase authentication,
+  database and stored files are provisioned in Sydney, Australia. OpenAI and
+  Anthropic processing locations remain disclosed separately in ProofReady's
+  compliance material.
 - **AI processing:** OpenAI is the primary provider for feedback during the pilot, with Anthropic retained for specialist maths verification and controlled fallback paths. API calls are configured not to use student work for model training; OpenAI requests containing student data use `store: false`.
 - **Encryption:** TLS in transit, encrypted at rest in Supabase.
 - **Data retention:** Drafts and feedback retained for the duration of the pilot, then exportable/deletable on request.

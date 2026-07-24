@@ -15,7 +15,9 @@ if (existsSync(envFile)) {
     } else if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
       value = value.slice(1, -1);
     }
-    process.env[m[1]] = value.trim();
+    if (process.env[m[1]] === undefined) {
+      process.env[m[1]] = value.trim();
+    }
   }
 }
 
@@ -125,6 +127,7 @@ async function main() {
     const { data: created, error: createErr } = await sb.auth.admin.createUser({
       email: testEmail,
       email_confirm: true,
+      app_metadata: { role: 'student' },
       user_metadata: { display_name: 'Smoke Test', role: 'student' },
     });
     if (createErr || !created?.user) throw new Error(createErr?.message || 'createUser returned no user');

@@ -82,7 +82,10 @@ Three tiers: **Teacher** (own classes), **Leader** (school + faculty filter), **
 
 ## 9. Privacy & compliance (one-liners that should appear in every external doc)
 
-- Data hosted in **Australia** (Supabase Sydney region).
+- Application functions and Supabase-hosted account data, drafts, feedback,
+  marks and stored files have been provisioned in **Sydney** since 25 July
+  2026. Keep overseas AI-provider processing clear; do not generalise the
+  Sydney hosting statement into a claim that every sub-processor is Australian.
 - AI processing via **OpenAI as the primary provider**, with Anthropic retained for specialist maths verification and controlled fallback. API inputs/outputs are not used for model training by default.
 - **TLS** in transit, encrypted at rest.
 - **Privacy Act 1988 / APP-aligned.** Full pack at `proofready.app/compliance.html`.

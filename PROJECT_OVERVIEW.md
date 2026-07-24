@@ -2,14 +2,18 @@
 
 A NESA-aligned formative-feedback tool for NSW student drafts, covering both written-response subjects and Mathematics across Years 7–12. Teachers create classes and tasks, students submit drafts, and ProofReady returns criteria-anchored feedback in the voice of an experienced marker. Every submission is also scored against the **ProofReady skill taxonomy** and folded into a per-student skill database — the asset the longitudinal profile, insights, and the **Lesson Differentiator** all read from. (Public copy never calls this "AI feedback" — the branding leans on the NESA-calibrated quality, not the mechanism; legal/compliance pages still disclose AI use.) Built by Rob Sheahan (a NSW PDHPE teacher) and shipped as a Canvas LTI 1.3 pilot starting with Penrith Christian School. Repo: `robsheahan/redraft`. Domain: `proofready.app`.
 
-## Current state — 21 July 2026
+## Current state — 25 July 2026
 
 - **Stage:** early school pilot. Penrith Christian School is the first live Canvas school; broad production usage has not started.
 - **Production:** Vercel, deployed from `main`. `/health` reports the deployed Git SHA.
 - **AI routing:** production primary and fast workloads are routed through OpenAI; Anthropic remains configured as a narrow load-bearing fallback and for the specialist multi-turn maths verifier. The routing layer, not endpoint code, chooses the provider.
 - **Canvas:** login, user/class provisioning, roster sync, task launch, deep linking and grade passback are live. ProofReady-to-Canvas assignment creation is **teacher opt-in** through “Sync with Canvas Assignments”; ordinary publishing remains ProofReady-only.
 - **Teacher visibility:** teachers can open every feedback draft a student received, see per-student feedback-draft counts, and see cohort Insights metrics for drafts used before final submission.
-- **Important open compliance item:** Supabase currently reports the project region as **Northeast Asia (Tokyo)**. Existing copy that claims Australian/Sydney database hosting must not be relied upon until the hosting configuration and migration options are reviewed.
+- **Data residency:** production Supabase authentication, PostgreSQL and stored
+  files moved to **Oceania (Sydney), `ap-southeast-2`** on 25 July 2026. The
+  frozen Tokyo source and Sydney destination matched across all 20 public-table
+  row counts/content hashes, 268 Auth users and both Storage object manifests.
+  The Tokyo project remains intact for rollback only.
 
 ## Central design question
 
@@ -24,7 +28,11 @@ Concretely: no mark/band predictions, no content rewriting, marker-voice prompts
 - **Hosting:** Vercel (Pro plan, 300s function timeout), functions pinned to **Sydney** (`"regions": ["syd1"]` in `vercel.json`). Production routes `/api/*` through `api.proofready.app` (Cloudflare DNS-only — bypasses Cloudflare's 100s edge proxy timeout).
 - **Frontend:** Vanilla JS + HTML in `public/`. No framework, no build step. Supabase JS SDK loaded from CDN.
 - **Backend:** TypeScript serverless handlers in `api/` using `@vercel/node`.
-- **Database / auth:** Supabase project ref `jcxcbqsxshlwwvxlyyfd`. The Supabase CLI reports the project region as **Tokyo**; this is under review because some existing compliance material says Sydney. NOT to be confused with Citrafort's separate Supabase project (`kjueriejebawtccuqxid`).
+- **Database / auth:** Supabase project ref `ucshuzmgrsiktjzhhrdv`, provisioned
+  in **Oceania (Sydney), `ap-southeast-2`**. The former Tokyo project
+  `jcxcbqsxshlwwvxlyyfd` is retained only for the migration rollback window.
+  NOT to be confused with Citrafort's separate Supabase project
+  (`kjueriejebawtccuqxid`).
 - **AI:** OpenAI is the production default during the pilot: GPT-5.6 Terra for student-facing feedback, insights, profiles and differentiation; GPT-5.4 nano for silent signals and lightweight structuring. Anthropic remains configured as a controlled fallback for load-bearing feedback and still owns the specialist multi-turn maths equivalence verifier. Provider-neutral structured calls live in `lib/anthropic-tool-call.ts` (`callTool`); plain-text authoring uses `callText`. Both providers log normalised token/cache usage, and OpenAI calls set `store:false` for student data.
 - **Provider experiment:** `callTool` and `callText` can route primary and fast
   workloads independently to Anthropic or OpenAI via environment variables.
@@ -48,7 +56,9 @@ Concretely: no mark/band predictions, no content rewriting, marker-voice prompts
 
 There are two independent role systems:
 
-**`user_metadata.role`** (per user, set on signup):
+**Application role** (per user):
+- The authoritative value is `app_metadata.role`, which only the service role can write.
+- `user_metadata.role` is a display mirror for older/client sessions and must never be used for a server-side trust decision.
 - `teacher` — can create classes/tasks, mark submissions, see insights
 - `student` — can join classes, submit drafts, view their own feedback + markbook
 
@@ -60,7 +70,7 @@ There are two independent role systems:
 
 ## Data model (Supabase)
 
-- `auth.users` — Supabase auth, with `user_metadata.role` ∈ {teacher, student}, `display_name`, optional `graduation_year` (used for student year-level filter).
+- `auth.users` — Supabase auth, with authoritative `app_metadata.role` ∈ {teacher, student}; `user_metadata` carries the display mirror plus `display_name` and optional `graduation_year` (used for student year-level filter).
 - `classes` — `id`, `code` (6-char join code), `teacher_id`, `name`, `course`, `created_at`, `archived_at`.
 - `class_members` — `class_id`, `student_id`, `joined_at`. Composite PK.
 - `tasks` — `id`, `class_id`, `title`, `question`, `course`, `task_type`, `subject_type` (text, `essay` default or `maths` — drives the maths flow + UI), `task_mode` (text, default `feedback_task`; CHECK ∈ {`feedback_task`, `marked_task`, `quick_task`}), `completion_only` (boolean, default false — quick_task only), `total_marks`, `due_date`, `outcomes` (jsonb), `criteria` (jsonb), `criteria_text`, `marking_guideline` (text — optional maths marking guide), `worked_solution` (text — optional maths-only hidden correctness anchor for the per-line diagnostic; never sent to students — stripped for all non-owners in `api/task.ts`), `parts` (jsonb, nullable — multi-part maths take-home: ordered sub-questions `[{id,label,text,marks?,marking_guideline?,worked_solution?}]`; `question` holds the shared stem; per-part guideline/solution stripped from students by `studentPartsView` in `lib/maths-parts.ts`), `hide_criteria_from_students` (boolean — exam-style: criteria hidden until graded), `notes`, `published_at`, `created_at`, `class_feedback` + `class_feedback_count` + `class_feedback_generated_at` (cached class-level synthesis), `typed_response_only` (boolean, default true), `lesson_builder` (boolean, default false — task published via the **Lesson Differentiator** differentiation flow). `teacher_attachments` (jsonb, default `[]` — accompanying-material file metadata `[{path,name,content_type,size}]`, shown to students). `time_limit_minutes` (int, nullable — in-class exam only; shown to students, not enforced). `allow_student_attachments` (boolean, default false — when on, students get an "Attach file" button on their submission; off = no student uploader). LTI columns: `lti_platform_id`, `lti_resource_link_id`, `lti_line_item_url`, `lti_ags_lineitems_url`.
@@ -200,7 +210,7 @@ The first **reader** of the skill database turned into action — the feedback �
 
 **Differentiation differs by subject:**
 - **Writing → support-layer only.** Question / criteria / outcomes identical for everyone; only `student_focus` + `scaffolding[]` + `extension` differ. Deliberate, for assessment validity (no per-student essay-question rewrites). Tool `DIFFERENTIATED_ACTIVITY_TOOL`.
-- **Maths *without* a marking guideline → re-skin the question.** Same outcome + same solution method; only the instance difficulty changes (numbers/coefficients/context, at most ±1 added/removed step), confidence-aware. The variant carries a `question`; `submit-maths.html` renders it (fetched before render), `generate-maths-feedback.ts` evaluates against it (and stores it on the submission), `mark-submission-maths.html` shows `submission.question`. Tool `DIFFERENTIATED_MATHS_ACTIVITY_TOOL`.
+- **Maths *without* a marking guideline → re-skin the question.** Same outcome, same solution method and same step structure; only numbers/coefficients/context may change, confidence-aware. A separate verifier must solve and approve the re-skin before it is stored. The variant carries a `question`; `submit-maths.html` renders it (fetched before render), `generate-maths-feedback.ts` evaluates against it (and stores it on the submission), `mark-submission-maths.html` shows `submission.question`. Tool `DIFFERENTIATED_MATHS_ACTIVITY_TOOL`.
 - **Maths *with* a marking guideline → support-layer** (the guideline is written for the base question, so the question stays put).
 
 **Prompt:** `prompts/lesson-builder-system.ts` (`buildActivitySystemPrompt` + `buildMathsActivitySystemPrompt` + `buildActivityUserPrompt`). Rules: target 1–2 dimensions, scaffold developing / extend secure, **student-facing text is an invitation, never a diagnosis** (no levels/bands), confidence- and stage-aware. Skill profile read via `readSkillProfile()`.
@@ -233,6 +243,7 @@ Supports: OIDC initiation, resource-link launch, deep linking, NRPS roster sync,
 6. Creation is idempotent: before creating, ProofReady searches Canvas by stable `resource_id` so an interrupted database save does not create a duplicate. On first student launch, matching by Line Item URL backfills Canvas's resource-link id.
 
 **Operational boundary:** all existing PCS course mappings currently need one post-deployment teacher relaunch to capture the course-level `lineitems` URL. The local payload/core tests and production LTI protocol smoke test pass, but assignment appearance in Canvas Assignments, To Do and Grades still requires one real PCS end-to-end teacher test. Canvas-side edits are not imported back into ProofReady, and unpublishing/deleting a ProofReady task does not currently delete its Canvas assignment.
+The task UI labels this as one-way sync and warns before unpublishing or deleting a linked task; deletion responses explicitly report when the Canvas assignment was retained.
 
 Env: `LTI_PRIVATE_KEY` (RSA-2048 PEM, PKCS#8), `LTI_KEY_ID` (UUID kid), `SITE_ORIGIN`.
 
@@ -389,6 +400,7 @@ LTI: `api/lti/*` — `jwks.ts`, `login.ts`, `launch.ts`, `deep-link.ts`, `sync-t
 - `task-verbs.ts` — NESA directive verb extraction from a question string
 - `user-names.ts` — `getUserInfoBatch()` / `getUsersByEmailDomain()`: RPC-first (`get_user_info` / `get_users_by_email_domain` SQL functions, `scripts/user-info-rpc-migration.sql`) with a listUsers-sweep fallback until the migration runs. Replaced the old page-through-every-auth-user pattern that made every hot page slower with every platform signup
 - `feedback-tools.ts` — Provider-neutral structured-output schemas for holistic, criteria, inline, rubric parse, class feedback, insights, profiles, signals and Lesson Differentiator workloads.
+- `lesson-activity-safety.ts` — deterministic student-facing bounds for Lesson Differentiator focus/scaffolding/extension copy and maths re-skins.
 - `anthropic-tool-call.ts` — provider-neutral `callTool<T>()` / `callText()` routing despite the historical filename; supports OpenAI Responses and Anthropic Messages, normalized usage logging, retries and narrow fallback.
 - `insights-filters.ts` — Filter parsing, faculty-scope clamping, year-level helpers, `getTimeWindowCutoff()`
 - `schools.ts` — School resolution, scope helpers (`resolveInsightsAccess`, `getOwnedClassIds`, `getInScopeClassIds`, `getInScopeStudentIds`, `getSchoolTeacherIds`, `getSchoolStudentIds`, `canViewInsights`, `listAllAuthUsers`)
@@ -430,6 +442,7 @@ Shared JS: `js/app.js` (Supabase client, `authFetch`, `requireAuth`, `apiUrl`, S
 ### `scripts/`
 - SQL migrations: `classes-migration.sql`, `class-feedback-migration.sql`, `rls-policies.sql`, `scale-indexes.sql`, `lti-migration.sql`, `typed-response-only-migration.sql`, `teacher-marking-migration.sql`, `submit-for-marking-migration.sql`, `insights-cards-cache.sql`, `task-modes-migration.sql`, `student-profile-migration.sql`, `schools-migration.sql`, `schools-faculties.sql`, `maths-feedback-migration.sql`, `hide-criteria-from-students-migration.sql`, `teacher-insights-cards.sql`, `school-insights-cards-scope.sql` (adds scope_key + fingerprint), `student-profile-stale-migration.sql` (adds the `stale` flag), `skill-profile-migration.sql` (adds `submissions.skill_assessment` + `student_skill_profile`), `own-task-fields-migration.sql` (`submissions.own_task_*`), `lesson-builder-migration.sql` (`tasks.lesson_builder` + `task_activities`), `attachments-migration.sql` (private `attachments` Storage bucket + `tasks.teacher_attachments` + `submissions.student_attachments`), `exam-time-limit-migration.sql` (`tasks.time_limit_minutes`), `exam-over-time-migration.sql` (`submissions.over_time_cutoff_index`), `resources-bucket-migration.sql` (public `resources` Storage bucket for admin presentation assets), `student-attachments-toggle-migration.sql` (`tasks.allow_student_attachments`), `skill-observations-migration.sql` (`skill_observations` history log for the skill-growth card), `skill-profile-atomic-migration.sql` (optional atomic rollup fold — audit P1-10, not yet wired), `user-info-rpc-migration.sql` (id-scoped auth-user lookup RPCs — the listUsers replacement), `api-call-log-maintenance.sql` (rate-limit index + hourly pg_cron prune of >30d rows)
 - One-offs: `backfill-inline-suggestions.ts`, `backfill-skill-observations.ts` (populate `skill_observations` from existing `skill_assessment`; `npm run backfill-skill-observations`), `scrape-nesa-feedback.ts`, `generate-lti-keypair.ts`, `diagnose-pcs-search.ts`
+- Artifact generation: `render-pitch-pdfs.mjs` regenerates the Canvas handover and leadership Q&A PDFs from their tracked sources (`npm run render-pitch-pdfs`).
 - Smoke tests: `lti-smoke-test.ts`, `insights-teacher-smoke-test.ts`, `insights-student-smoke-test.ts`
 
 ### Config
@@ -438,6 +451,7 @@ Shared JS: `js/app.js` (Supabase client, `authFetch`, `requireAuth`, `apiUrl`, S
 - `package.json` — OpenAI and Anthropic SDKs, Supabase, Sentry, Vercel runtime packages and `jose`
 
 ### `test/`
+- `static-invariants.ts` and `lesson-activity-safety.ts` — CI checks for role/residency architecture drift, scoped student-search enrichment and Lesson Differentiator output bounds.
 - `evaluate-sample.ts`, `smoke-rubric-parse.ts`, `smoke-tool-use.ts`, `test-inline-suggestions.ts` — manual/smoke harnesses, run directly with `tsx` (no test runner wired up yet)
 - `calibration-fixtures.ts` + `calibrate-feedback.ts` (`npm run calibrate-feedback`) — runs the per-question feedback engine over emerging/borderline/strong fixtures and prints each result + a teacher-jargon count + avg words/sentence, so register/volume prompt changes are measured (jargon should drop) without flattening strong-band feedback. Makes real Anthropic calls.
 
@@ -493,6 +507,8 @@ Shared JS: `js/app.js` (Supabase client, `authFetch`, `requireAuth`, `apiUrl`, S
 ## Validation and deployment
 
 - Core static check: `npm run typecheck`.
+- Compliance/architecture invariants: `npm run test-static`.
+- Lesson Differentiator output-boundary checks: `npm run test-lesson-safety`.
 - Provider routing smoke test: `npm run test-provider-routing`.
 - OpenAI structured-output coverage: `npm run test-openai-live` (live API usage).
 - LTI payload/core tests: `npm run test-lti-core`.
@@ -503,16 +519,18 @@ Shared JS: `js/app.js` (Supabase client, `authFetch`, `requireAuth`, `apiUrl`, S
 
 ## Known issues / gotchas
 
-- **Supabase region discrepancy:** the CLI reports Tokyo while existing compliance wording has claimed Sydney/Australia. Treat this as an active compliance issue; verify the contractual/data-residency position and plan a region migration or copy correction before scaling.
-- **Canvas outbound sync needs a live PCS acceptance test.** Protocol tests pass, but a teacher must confirm that a synced pilot task appears correctly in Canvas Assignments, Grades and To Do. Existing mapped courses first need one teacher launch to capture course-level AGS context.
+- **Supabase Sydney cutover completed 25 July 2026.** The evidence and rollback
+  details are in `docs/supabase-sydney-migration-execution.md`. Do not delete
+  the former Tokyo project until the rollback window has closed.
+- **Canvas outbound sync needs a live PCS acceptance test.** Protocol tests pass, but a teacher must confirm that a synced pilot task appears correctly in Canvas Assignments, Grades and To Do. Existing mapped courses first need one teacher launch to capture course-level AGS context. Use `docs/canvas-pcs-acceptance-and-roadmap.md`.
 - **Canvas is not fully bidirectional.** ProofReady updates an assignment after opt-in, but Canvas-side assignment edits are not imported, and ProofReady unpublish/delete does not delete the Canvas assignment.
-- **Canvas co-teaching is not supported yet.** The first teacher to launch owns the provisioned ProofReady class; another teacher receives an explanatory page.
+- **Canvas co-teaching is not supported yet.** The first teacher to launch owns the provisioned ProofReady class; another teacher receives an explanatory page. The required `class_teachers` authorization/RLS design is recorded in `docs/canvas-pcs-acceptance-and-roadmap.md`; do not widen only the launch path.
 - **Skill capture on marked/quick tasks uses the fast model tier.** It is deliberately cheaper and less nuanced than primary-tier feedback. Aggregation smooths noise, but signals should continue to be sanity-checked against teacher judgment.
 - **Skill taxonomy is versioned** (`TAXONOMY_VERSION`). Adding/renaming a dimension orphans prior data or needs a re-score — change deliberately.
 - **Surname parsing is naive** — last whitespace-separated token. Doesn't handle compound surnames ("Van Der Berg") gracefully in the ranking heuristic. The search still works (substring match catches it); only the ranking boost might miss.
 - **Faculty-restricted leaders cannot widen scope by passing a foreign faculty in the URL.** `applyFacultyScope` clamps the filter to allowed faculties; a request for a faculty outside the grant returns no data (not a 403, because empty is a useful UI signal).
 - **Teachers without a school context** (no LTI, no email-domain match, no `school_members` row) still get insights. Their `schoolId` resolves empty; class-scope works, but they don't share a cohort with anyone.
-- **Lesson Differentiator maths re-skins are auto-generated** — the highest-risk surface. Sanity-check difficulty + solvability before trusting them; the lever is `buildMathsActivitySystemPrompt` in `prompts/lesson-builder-system.ts`, and the conservative dial is numbers-only (drop the ±1-step allowance). Maths tasks *with* a marking guideline fall back to support-layer so the guideline still matches.
+- **Lesson Differentiator maths re-skins are auto-generated** — still the highest-risk surface. They are now numbers/context-only, mechanically bounded, independently solved by the Anthropic verifier, and shown only after the exact variant is successfully locked in Supabase. Continue teacher calibration on real tasks. Maths tasks *with* a marking guideline fall back to support-layer so the guideline still matches.
 - **Vercel git auto-deploy has been intermittently missing pushes.** If a change doesn't appear after `git push`, run `vercel --prod` (the reliable fallback) and re-verify.
 - **me?resource=submissions no longer carries `draft_text`/`feedback` for class-task rows** (payload grew with the student's whole history). The dashboard routes class-task rows to `feedback.html?task=<id>` (self-load; the subject probe redirects maths). Own-task rows still carry both (no server-side task to self-load from).
 - **Feedback sessionStorage handoffs are consume-once.** `proofready_feedback` / `proofready_maths_feedback` are cleared after render (the task id is pinned into the URL via replaceState so refresh self-loads), and a `?task=` URL param always wins over a mismatched stored handoff.

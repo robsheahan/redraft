@@ -97,7 +97,7 @@ async function fetchUsers(ids: string[]) {
 }
 const mappedUsers = await fetchUsers(userIds);
 const roles = mappedUsers.reduce<Record<string, number>>((acc, u) => {
-  const r = u.user_metadata?.role || '(unset)';
+  const r = u.app_metadata?.role || '(unset)';
   acc[r] = (acc[r] || 0) + 1;
   return acc;
 }, {});
@@ -107,12 +107,12 @@ line('role breakdown', Object.entries(roles).map(([r, n]) => `${r}=${n}`).join('
 console.log('\n  sample of mapped users:');
 for (const u of mappedUsers.slice(0, 8)) {
   const meta = u.user_metadata || {};
-  console.log(`    ${u.id.slice(0, 8)}…  role=${meta.role || '-'}  email=${u.email || '(none)'}  display="${meta.display_name || meta.full_name || meta.name || ''}"`);
+  console.log(`    ${u.id.slice(0, 8)}…  role=${u.app_metadata?.role || '-'}  email=${u.email || '(none)'}  display="${meta.display_name || meta.full_name || meta.name || ''}"`);
 }
 
 // 3. Classes owned by any PCS teacher
 section('3. Classes owned by PCS teachers');
-const teacherIds = mappedUsers.filter(u => (u.user_metadata?.role || null) !== 'student').map(u => u.id);
+const teacherIds = mappedUsers.filter(u => (u.app_metadata?.role || null) !== 'student').map(u => u.id);
 line('PCS teacher count (non-student mapped users)', teacherIds.length);
 
 let classRows: any[] = [];
@@ -168,7 +168,7 @@ if (classRows.length > 0) {
 
 const memberUserIds = new Set(members.map(m => m.student_id));
 const mappedStudentIds = new Set(mappedUsers
-  .filter(u => (u.user_metadata?.role || null) === 'student')
+  .filter(u => (u.app_metadata?.role || null) === 'student')
   .map(u => u.id));
 const mappedOutsideCurrentClasses = [...mappedStudentIds].filter(id => !memberUserIds.has(id));
 line('mapped students outside current classes', mappedOutsideCurrentClasses.length);

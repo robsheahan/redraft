@@ -19,8 +19,8 @@
   document.head.appendChild(s);
 })();
 
-const SUPABASE_URL = 'https://jcxcbqsxshlwwvxlyyfd.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpjeGNicXN4c2hsd3d2eGx5eWZkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ1OTI1OTAsImV4cCI6MjA5MDE2ODU5MH0.v-jfhkGiknFQylRnX94c4yFYL2qd3Th_nVq8u8b5GsM';
+const SUPABASE_URL = 'https://ucshuzmgrsiktjzhhrdv.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVjc2h1em1ncnNpa3RqemhocmR2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ4NjgxNzIsImV4cCI6MjEwMDQ0NDE3Mn0.tIZJvwHpUVu5rWGtlVUTHVEVEgI2BDJmzFfYGXRdd_A';
 
 // API base. Production routes /api/* through api.proofready.app (DNS-only,
 // not Cloudflare-proxied) so requests can hold a connection longer than

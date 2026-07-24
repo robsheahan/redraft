@@ -36,7 +36,7 @@ as $$
       u.raw_user_meta_data->>'full_name',
       u.raw_user_meta_data->>'name'
     ),
-    coalesce(u.raw_app_meta_data->>'role', u.raw_user_meta_data->>'role'),
+    u.raw_app_meta_data->>'role',
     u.raw_user_meta_data->>'graduation_year'
   from auth.users u
   where u.id = any(ids);
@@ -63,7 +63,7 @@ as $$
   select
     u.id,
     u.email::text,
-    coalesce(u.raw_app_meta_data->>'role', u.raw_user_meta_data->>'role')
+    u.raw_app_meta_data->>'role'
   from auth.users u
   where lower(split_part(u.email::text, '@', 2)) = any(domains);
 $$;

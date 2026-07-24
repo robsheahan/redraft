@@ -93,7 +93,7 @@ export async function resolveUserSchool(
  *   - LTI user mappings on platforms linked to that school
  *   - auth.users whose email domain matches the school's primary/secondary
  *
- * Users with user_metadata.role === 'student' are excluded — leadership
+ * Users with authoritative app_metadata.role === 'student' are excluded — leadership
  * scoping is about staff. Unroled users are kept (likely staff who haven't
  * picked a role yet).
  */
@@ -134,7 +134,7 @@ export async function listAllAuthUsers(
 /**
  * Internal: resolve every user belonging to a school via explicit grants
  * (school_members), LTI mappings, or email-domain match. Returns a map of
- * user_id → role (from user_metadata.role, or null if unroled). Callers
+ * user_id → role (from app_metadata.role, or null if unroled). Callers
  * apply their own role filtering — getSchoolTeacherIds excludes students,
  * getSchoolStudentIds keeps only them.
  */
@@ -202,7 +202,7 @@ async function getSchoolUserRoles(
 
   const roleByUserId: Record<string, string | null> = {};
   allUsers.forEach(u => {
-    roleByUserId[u.id] = (u.app_metadata?.role ?? u.user_metadata?.role) || null;
+    roleByUserId[u.id] = u.app_metadata?.role || null;
     if (domains.length > 0) {
       const domain = (u.email || '').split('@')[1]?.toLowerCase().trim();
       if (domain && domains.includes(domain)) ids.add(u.id);

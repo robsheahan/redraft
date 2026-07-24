@@ -8,7 +8,7 @@
   <link rel="shortcut icon" href="/proofready/favicon.ico" />
   <link rel="apple-touch-icon" sizes="180x180" href="/proofready/apple-touch-icon.png" />
   <meta name="apple-mobile-web-app-title" content="Proof Ready" />
-  <link rel="manifest" href="/proofready/site.webmanifest" />
+  <link rel="manifest" href="/proofready/site.webmanifest" crossorigin="use-credentials" />
   <title>Privacy Policy — ProofReady</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
@@ -158,11 +158,11 @@
     </ul>
 
     <h2>7. AI processing of drafts</h2>
-    <p>Drafts and task context are sent to an AI model (provided by Anthropic) to generate feedback. Specifically:</p>
+    <p>Drafts and task context are sent to an AI provider to generate feedback or analysis. OpenAI is the primary provider; Anthropic is used for specialist maths verification and controlled fallback paths. Specifically:</p>
     <ul>
-      <li>Submissions are transmitted over encrypted connections (HTTPS/TLS) to Anthropic's API.</li>
-      <li>Under Anthropic's API policy, submissions sent via the API are <strong>not used to train Anthropic's AI models</strong>.</li>
-      <li>Anthropic may retain API inputs and outputs for a limited period for abuse detection and legal compliance, in line with their public data policy.</li>
+      <li>Submissions are transmitted over encrypted connections (HTTPS/TLS) to the applicable provider's API.</li>
+      <li>API inputs and outputs are not used to train the providers' general AI models by default. ProofReady also sends OpenAI student-data requests with response storage disabled.</li>
+      <li>Providers may retain limited data for abuse detection or legal compliance under their published terms.</li>
       <li>AI-generated feedback is stored in our database so you and your teacher can review it later.</li>
     </ul>
     <p><strong>Tasks where students don't see AI feedback.</strong> Teachers can set a task so that students submit once and the teacher marks it directly, without any AI feedback returned to the student. On these tasks, ProofReady still performs a short AI pass over the submission. The output is never shown to the student. It is used only to extract aggregate, anonymous patterns (e.g. recurring weaknesses across the cohort) that feed school-level analytics for teaching and leadership teams. The student's individual writing is not used to train AI models, is not shared outside the school, and is not retained beyond the school's normal data-retention settings.</p>
@@ -174,11 +174,13 @@
         <tr><th>Provider</th><th>Role</th><th>Location</th></tr>
       </thead>
       <tbody>
-        <tr><td>Anthropic</td><td>AI feedback generation</td><td>United States</td></tr>
-        <tr><td>Supabase</td><td>Authentication and database hosting</td><td>Your project region — Australia where available</td></tr>
-        <tr><td>Vercel</td><td>Hosting and content delivery</td><td>Global edge network</td></tr>
+        <tr><td>OpenAI</td><td>Primary AI feedback and analysis</td><td>United States</td></tr>
+        <tr><td>Anthropic</td><td>Specialist maths verification and controlled AI fallback</td><td>United States</td></tr>
+        <tr><td>Supabase</td><td>Authentication, database and stored-file hosting</td><td>Oceania (Sydney), Australia</td></tr>
+        <tr><td>Vercel</td><td>Hosting and content delivery</td><td>Global edge network; application functions pinned to Sydney</td></tr>
       </tbody>
     </table>
+    <p>Since 25 July 2026, ProofReady's application functions and its Supabase-hosted account data, drafts, feedback, marks and stored files have been provisioned in Sydney.</p>
     <p>Because some sub-processors operate outside Australia, using ProofReady involves overseas disclosure of personal information within the meaning of APP 8. We take reasonable steps to ensure that these providers handle data consistently with the Australian Privacy Principles.</p>
 
     <h2>9. Security</h2>

@@ -88,7 +88,7 @@ async function handleGet(req: VercelRequest, res: VercelResponse) {
 
   let taskQuery = supabase
     .from('tasks')
-    .select('id, title, question, course, task_type, task_mode, completion_only, total_marks, due_date, outcomes, criteria, criteria_text, notes, published_at, created_at')
+    .select('id, title, question, course, task_type, task_mode, completion_only, total_marks, due_date, outcomes, criteria, criteria_text, notes, published_at, created_at, lti_line_item_url')
     .eq('class_id', idParam)
     .order('created_at', { ascending: false });
   if (!isOwner) taskQuery = taskQuery.not('published_at', 'is', null);
@@ -156,7 +156,7 @@ async function handleGet(req: VercelRequest, res: VercelResponse) {
       const ready_count     = stats ? stats.pending.size : 0;
       return { ...t, submitted_count, marked_count, to_mark_count, ready_count };
     }
-    const { notes, ...rest } = t;
+    const { notes, lti_line_item_url, ...rest } = t;
     const st = studentStateByTask[t.id];
     return {
       ...rest,

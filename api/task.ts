@@ -39,13 +39,12 @@ type TaskMode = 'feedback_task' | 'marked_task' | 'quick_task';
 /**
  * Validate and normalise the task_mode supplied by the client.
  *
- * The UI exposes two choices: "Assessment task" (feedback_task) and
- * "Quick task" (quick_task). marked_task is kept in the DB CHECK constraint
- * so legacy rows still validate, but the API no longer produces new ones.
+ * The UI exposes "Quick task" plus an "Assessment task" parent choice:
+ * take-home assessment → feedback_task; in-class exam → marked_task.
  *
  * Legacy clients that send student_feedback_enabled instead of task_mode
  * are tolerated for one transition: feedback_enabled=true → feedback_task,
- * false → quick_task. (The hybrid marked_task path is no longer reachable.)
+ * false → quick_task.
  */
 function resolveTaskMode(body: any): TaskMode {
   const raw = body && typeof body.task_mode === 'string' ? body.task_mode : null;
@@ -505,7 +504,7 @@ async function handleDelete(req: VercelRequest, res: VercelResponse) {
 
   const supabase = getSupabase();
   const { data: existing } = await supabase
-    .from('tasks').select('id, classes(teacher_id)').eq('id', id).maybeSingle();
+    .from('tasks').select('id, lti_line_item_url, classes(teacher_id)').eq('id', id).maybeSingle();
   if (!existing) return res.status(404).json({ error: 'Task not found.' });
   const teacherId = (existing.classes as any)?.teacher_id;
   if (teacherId !== user.id) return res.status(403).json({ error: 'You can only delete your own tasks.' });
@@ -537,5 +536,10 @@ async function handleDelete(req: VercelRequest, res: VercelResponse) {
     if (staleErr) captureError(staleErr, { stage: 'task-delete-profile-stale', task_id: id });
   }
 
-  return res.status(200).json({ ok: true });
+  return res.status(200).json({
+    ok: true,
+    // ProofReady deliberately does not delete LMS-side data without an
+    // explicit Canvas deletion policy. Let the UI tell the teacher what remains.
+    canvas_assignment_retained: !!(existing as any).lti_line_item_url,
+  });
 }

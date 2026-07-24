@@ -616,8 +616,8 @@ export const DIFFERENTIATED_ACTIVITY_TOOL: Tool = {
 
 // Lesson Builder (maths) — a re-skinned version of the question calibrated to one
 // student. SAME outcome + SAME solution method; only the difficulty of the
-// instance changes (numbers/coefficients/context, at most one added/removed
-// step). This is the maths-specific divergence from writing's support-only model.
+// instance changes (numbers/coefficients/context, with the step structure held
+// fixed). This is the maths-specific divergence from writing's support-only model.
 export const DIFFERENTIATED_MATHS_ACTIVITY_TOOL: Tool = {
   name: 'provide_differentiated_maths_activity',
   description: 'A re-skinned version of a maths question calibrated to one student: SAME outcome and SAME solution method, only the difficulty of the instance changes. Plus a short focus and optional scaffolding.',

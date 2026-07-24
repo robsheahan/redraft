@@ -8,7 +8,7 @@
   <link rel="shortcut icon" href="/proofready/favicon.ico" />
   <link rel="apple-touch-icon" sizes="180x180" href="/proofready/apple-touch-icon.png" />
   <meta name="apple-mobile-web-app-title" content="Proof Ready" />
-  <link rel="manifest" href="/proofready/site.webmanifest" />
+  <link rel="manifest" href="/proofready/site.webmanifest" crossorigin="use-credentials" />
   <title>Task Detail — ProofReady</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
@@ -590,7 +590,7 @@
           ? '<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;padding:3px 10px;border-radius:4px;color:#15803d;background:#dcfce7;margin-left:8px;vertical-align:middle">Published</span>'
           : '<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;padding:3px 10px;border-radius:4px;color:#92400e;background:#fef3c7;margin-left:8px;vertical-align:middle">Draft</span>';
         const canvasChip = task.lti_line_item_url
-          ? '<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;padding:3px 10px;border-radius:4px;color:#1d4ed8;background:#dbeafe;margin-left:8px;vertical-align:middle">Canvas synced</span>'
+          ? '<span title="One-way sync: ProofReady updates Canvas, but Canvas edits are not imported" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;padding:3px 10px;border-radius:4px;color:#1d4ed8;background:#dbeafe;margin-left:8px;vertical-align:middle">Canvas synced · one-way</span>'
           : '';
         html += '<div class="task-header" id="taskHeader">';
         html += '<div class="task-header-top"><div>';
@@ -608,6 +608,9 @@
           html += '<button class="btn-save" onclick="togglePublish(true)">Publish</button>';
         }
         html += '</div></div>';
+        if (task.lti_line_item_url) {
+          html += '<div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">Canvas sync is one-way: ProofReady title, marks and due-date changes update Canvas. Canvas-side edits are not imported, and unpublishing or deleting here does not remove the Canvas assignment.</div>';
+        }
         if (task.question) html += '<details class="task-collapse"><summary>Task description</summary><div class="task-collapse-body"><div class="task-question">' + renderTaskDescription(task.question, e) + '</div></div></details>';
         else if (Array.isArray(task.questions) && task.questions.length) html += '<details class="task-collapse"><summary>Task questions</summary><div class="task-collapse-body"><div class="task-question">' + renderQuestionsListHtml(task) + '</div></div></details>';
         html += '<div id="taskMaterials"></div>';
@@ -1261,7 +1264,10 @@
     }
 
     async function deleteTask() {
-      if (!confirm('Are you sure you want to delete this task? This will also remove all student submissions. This cannot be undone.')) return;
+      const canvasNote = currentTask.lti_line_item_url
+        ? '\n\nThe linked Canvas assignment will remain. Remove it separately in Canvas if it should no longer be visible.'
+        : '';
+      if (!confirm('Are you sure you want to delete this task? This will also remove all student submissions. This cannot be undone.' + canvasNote)) return;
       try {
         const res = await authFetch('/api/task', {
           method: 'DELETE',
@@ -1269,6 +1275,9 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to delete task');
+        if (data.canvas_assignment_retained) {
+          alert('ProofReady task deleted. The Canvas assignment was retained and must be removed separately in Canvas if no longer needed.');
+        }
         const cid = currentTask.class_id || (currentTask.classes && currentTask.classes.id);
         window.location.href = cid ? ('/class-detail.html?id=' + encodeURIComponent(cid)) : '/teacher.html';
       } catch (err) {
@@ -1364,6 +1373,9 @@
     }
 
     async function togglePublish(publish) {
+      if (!publish && currentTask.lti_line_item_url) {
+        if (!confirm('Unpublish this task in ProofReady?\n\nThe linked Canvas assignment will remain published until you change it separately in Canvas.')) return;
+      }
       try {
         const res = await authFetch('/api/task', {
           method: 'PUT',
@@ -1376,7 +1388,7 @@
     }
 
     async function syncToCanvas() {
-      if (!confirm('Create this task in Canvas Assignments? This adds a Canvas markbook column and student To Do item.')) return;
+      if (!confirm('Create this task in Canvas Assignments? This adds a Canvas markbook column and student To Do item.\n\nSync is one-way: later ProofReady title, marks and due-date edits update Canvas, but Canvas edits are not imported. Unpublishing or deleting in ProofReady will not remove the Canvas assignment.')) return;
       const btn = document.getElementById('canvasSyncBtn');
       if (btn) { btn.disabled = true; btn.textContent = 'Syncing…'; }
       try {

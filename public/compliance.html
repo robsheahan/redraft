@@ -8,7 +8,7 @@
   <link rel="shortcut icon" href="/proofready/favicon.ico" />
   <link rel="apple-touch-icon" sizes="180x180" href="/proofready/apple-touch-icon.png" />
   <meta name="apple-mobile-web-app-title" content="Proof Ready" />
-  <link rel="manifest" href="/proofready/site.webmanifest" />
+  <link rel="manifest" href="/proofready/site.webmanifest" crossorigin="use-credentials" />
   <title>Compliance &amp; Security — ProofReady</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
@@ -118,16 +118,17 @@
           <td>Supabase</td>
           <td>Authentication &amp; managed PostgreSQL database</td>
           <td>All account, task, submission, and feedback data at rest</td>
-          <td>Supabase region — Australia (Sydney) where available</td>
+          <td>Oceania (Sydney), Australia</td>
         </tr>
         <tr>
           <td>Vercel</td>
           <td>Application hosting &amp; content delivery</td>
           <td>HTTP traffic (transient), request/access logs</td>
-          <td>Global edge network; application functions run in the closest region to the user</td>
+          <td>Global edge network; application functions are pinned to Sydney</td>
         </tr>
       </tbody>
     </table>
+    <p><strong>Current residency position:</strong> Since 25 July 2026, ProofReady's application functions and its Supabase authentication, database and stored-file project have been provisioned in Sydney. OpenAI and Anthropic operate outside Australia and process the limited submission content described above when their respective AI paths are used, so overseas-disclosure obligations still apply.</p>
     <p>We also load Google Fonts from Google's CDN for typography. No user data is transmitted to Google beyond what is inherent in loading a public stylesheet (IP, user-agent).</p>
     <p>We will notify schools in writing if we change or add a sub-processor.</p>
 

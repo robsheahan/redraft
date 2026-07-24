@@ -81,7 +81,7 @@ v2 adds a second systemic theme:
 - **H1 — `generate-feedback` never 401s a null user.** ✅ FIXED (Batch B). Was worse than v1 stated: anon callers skip the draft caps and per-user limits entirely; only the global 5000/day cap applies, and that resets daily (`api/generate-feedback.ts:100`, branches at `:198`/`:242`). Highest-priority one-line fix.
 - **H2 — self-assignable `user_metadata.role`.** ✅ FIXED (Q2A): authoritative role moved to `app_metadata` (service-role only); gates read authoritativeRole(); backfill script must run before deploy. (Upload rate limit already added in Batch B.)
 - **H3 — prompt injection.** ✅ FIXED (Batch C, P1/H3): wrapUntrusted() + system rule end-to-end. See P1 row.
-- **M1 — email-domain school scoping / search leaks class names.** CONFIRMED, open.
+- **M1 — email-domain school scoping / search leaks class names.** ✅ FIXED (2026-07-24): student search now derives the caller's authorized class IDs first and applies that same class filter to class-name enrichment, so a student shared between schools cannot expose foreign class names through `class_summary`.
 - **M2 — student email into prompts/summaries.** ✅ FIXED (Batch B). Was at (`insights-card-generate.ts:806`; same pattern `insights-student.ts:136`).
 - **M3 — raw `error.message` to clients.** CONFIRMED (~25 sites). Fold into the `withHandler` refactor.
 - **M4 — `submissions` student UPDATE not column-restricted.** ✅ FIXED (Batch C): dropped the over-broad student UPDATE policy (no client flow updates submissions directly — all writes go through service-role API routes) and revoked the table UPDATE privilege from anon/authenticated. `scripts/submissions-update-hardening-migration.sql` (must be RUN in Supabase) + patched into `rls-policies.sql` for fresh setups.
