@@ -689,14 +689,41 @@
           <div class="form-group">
             <label>Course</label>
             <div class="course-search">
-              <input type="text" id="ownCourseInput" placeholder="Search for your course..." autocomplete="off">
+              <input type="text" id="ownCourseInput" placeholder="Search for your course..." autocomplete="off" required aria-required="true">
               <div class="course-suggestions" id="ownCourseSuggestions"></div>
             </div>
           </div>
           <div class="form-group">
             <label>Task question</label>
             <div class="hint">Enter the full question from your task notification</div>
-            <textarea id="ownQuestionTextarea" placeholder="e.g. Analyse how the Ottawa Charter can be used to address cardiovascular disease as a health priority in Australia."></textarea>
+            <textarea id="ownQuestionTextarea" placeholder="e.g. Analyse how the Ottawa Charter can be used to address cardiovascular disease as a health priority in Australia." required aria-required="true"></textarea>
+          </div>
+          <div class="form-group">
+            <label>Expected response format</label>
+            <div class="hint">Choose the closest format so ProofReady does not apply essay rules to a report, source response or creative task.</div>
+            <select id="ownResponseFormat">
+              <option value="">Choose the closest format…</option>
+              <option value="Short written response">Short written response</option>
+              <option value="Extended written response">Extended written response</option>
+              <option value="Analytical essay">Analytical essay</option>
+              <option value="Comparative response">Comparative response</option>
+              <option value="Source or stimulus analysis">Source or stimulus analysis</option>
+              <option value="Report or proposal">Report or proposal</option>
+              <option value="Practical or scientific report">Practical or scientific report</option>
+              <option value="Case-study response">Case-study response</option>
+              <option value="Imaginative or discursive composition">Imaginative or discursive composition</option>
+              <option value="Reflection or rationale">Reflection or rationale</option>
+              <option value="Audience-specific composition">Speech, article, letter or audience-specific composition</option>
+              <option value="Design or project evaluation">Design or project evaluation</option>
+              <option value="Language composition">Language composition</option>
+              <option value="VET evidence response">VET evidence response</option>
+              <option value="Mixed written responses">Mixed written responses</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Total marks <span style="font-weight:400;color:#9ca3af">(optional)</span></label>
+            <div class="hint">Enter the mark allocation if your task shows one. It helps keep the feedback proportional.</div>
+            <input type="number" id="ownTotalMarks" min="1" step="1" placeholder="e.g. 20">
           </div>
           <div class="form-group">
             <label>Marking criteria</label>
@@ -1146,7 +1173,22 @@ Criteria 3: Analysis and critical thinking (2-4 marks)"></textarea>
       if (!title) { alert('Give your task a title first.'); return; }
       const classId = document.getElementById('ownTaskClass').value || null;
       const question = document.getElementById('ownQuestionTextarea').value.trim();
+      if (!question) { alert('Enter the full task question first.'); return; }
       const course = document.getElementById('ownCourseInput').value.trim();
+      if (!course) { alert('Choose your course first.'); return; }
+      if (
+        Array.isArray(window.NESA_COURSES)
+        && !window.NESA_COURSES.some(function(item) {
+          return String(item).toLowerCase() === course.toLowerCase();
+        })
+      ) {
+        alert('Choose a course from the course list.');
+        return;
+      }
+      const taskType = document.getElementById('ownResponseFormat').value;
+      if (!taskType) { alert('Choose the expected response format first.'); return; }
+      const marksValue = parseFloat(document.getElementById('ownTotalMarks').value);
+      const totalMarks = Number.isFinite(marksValue) && marksValue > 0 ? marksValue : null;
       const draft = document.getElementById('ownDraftTextarea').value.trim();
       if (!draft) { alert('Write your draft first.'); return; }
 
@@ -1161,6 +1203,7 @@ Criteria 3: Analysis and critical thinking (2-4 marks)"></textarea>
 
       await generateFeedback({
         question, course, criteria_text, outcomes: [], draft, notes: null,
+        task_type: taskType, total_marks: totalMarks,
         own_task_id: currentOwnTaskId, own_task_title: title, own_task_class_id: classId,
       }, document.querySelector('#ownTask .submit-btn'));
     }
@@ -1178,7 +1221,7 @@ Criteria 3: Analysis and critical thinking (2-4 marks)"></textarea>
     // Enable/disable the task-definition fields (locked while iterating drafts of
     // the same own task so the question/criteria stay constant across drafts).
     function setOwnDefEditable(editable) {
-      ['ownTaskTitle', 'ownQuestionTextarea', 'ownCourseInput', 'ownCriteriaText'].forEach(function(id) {
+      ['ownTaskTitle', 'ownQuestionTextarea', 'ownCourseInput', 'ownCriteriaText', 'ownResponseFormat', 'ownTotalMarks'].forEach(function(id) {
         var el = document.getElementById(id); if (el) el.disabled = !editable;
       });
       var sel = document.getElementById('ownTaskClass'); if (sel) sel.disabled = !editable;
@@ -1196,7 +1239,7 @@ Criteria 3: Analysis and critical thinking (2-4 marks)"></textarea>
     // Reset the own-task form to a fresh, blank, editable task.
     function resetOwnTaskForm() {
       currentOwnTaskId = null;
-      ['ownTaskTitle', 'ownQuestionTextarea', 'ownCourseInput', 'ownCriteriaText', 'ownDraftTextarea'].forEach(function(id) {
+      ['ownTaskTitle', 'ownQuestionTextarea', 'ownCourseInput', 'ownCriteriaText', 'ownResponseFormat', 'ownTotalMarks', 'ownDraftTextarea'].forEach(function(id) {
         var el = document.getElementById(id); if (el) el.value = '';
       });
       var sel = document.getElementById('ownTaskClass'); if (sel) sel.value = '';
@@ -1224,6 +1267,12 @@ Criteria 3: Analysis and critical thinking (2-4 marks)"></textarea>
       document.getElementById('ownQuestionTextarea').value = latest.question || '';
       document.getElementById('ownCourseInput').value = latest.course || '';
       document.getElementById('ownCriteriaText').value = latest.own_task_criteria_text || '';
+      var generation = latest.feedback && latest.feedback.generation ? latest.feedback.generation : {};
+      var legacyOwnFormat = /\bessay\b/i.test(latest.question || '')
+        ? 'Analytical essay'
+        : 'Extended written response';
+      document.getElementById('ownResponseFormat').value = generation.task_type || legacyOwnFormat;
+      document.getElementById('ownTotalMarks').value = generation.total_marks || '';
       var sel = document.getElementById('ownTaskClass'); if (sel) sel.value = latest.own_task_class_id || '';
       document.getElementById('ownDraftTextarea').value = '';
       var wc = document.getElementById('ownWordCount'); if (wc) wc.textContent = '0 words';

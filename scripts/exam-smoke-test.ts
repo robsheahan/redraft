@@ -125,5 +125,27 @@ check('graded reveal keeps the sat order', mcGraded.options.map((o: any) => o.id
 const plain = studentTaskView({ id: 'x', question: 'hi' } as any, 'student-aaaa');
 check('non-exam task unchanged', (plain as any).question === 'hi');
 
+// Per-question criteria follow the task-level hide-criteria contract. They are
+// removed from every student-facing question before grading, including text
+// questions that otherwise pass through unchanged.
+const hiddenCriteriaTask = studentTaskView({
+  id: 'hidden-criteria',
+  questions: [
+    { id: 'text-1', type: 'text', text: 'Explain why.', marks: 3, criteria_text: 'Hidden explanation descriptor' },
+    {
+      id: 'mc-1',
+      type: 'multiple_choice',
+      text: 'Choose.',
+      marks: 1,
+      criteria_text: 'Hidden MC descriptor',
+      correct_option_id: 'a',
+      options: [{ id: 'a', text: 'A' }, { id: 'b', text: 'B' }],
+    },
+  ],
+} as any, 'student-aaaa', { hideCriteria: true });
+check('hidden per-question text criteria stripped', !('criteria_text' in hiddenCriteriaTask.questions[0]));
+check('hidden per-question MC criteria stripped', !('criteria_text' in hiddenCriteriaTask.questions[1]));
+check('hidden-criteria MC answer key still stripped', !('correct_option_id' in hiddenCriteriaTask.questions[1]));
+
 console.log(`\n${failures === 0 ? 'ALL PASS' : failures + ' FAILURE(S)'}`);
 if (failures > 0) process.exit(1);

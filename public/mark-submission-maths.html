@@ -50,6 +50,7 @@
     .line-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
     .line-label { font-size: 11px; font-weight: 700; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.4px; }
     .line-math { padding: 10px 12px; border: 1px solid #f0e6d6; border-radius: 8px; background: #fdf6ee; font-size: 16px; color: #111827; overflow-x: auto; }
+    .line-reasoning { margin-top: 7px; padding: 9px 11px; border-left: 3px solid #d1d5db; background: #f9fafb; color: #4b5563; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
     .line-reason { margin-top: 6px; font-size: 13px; color: #6b7280; font-style: italic; }
 
     /* Per-line annotation tile */
@@ -348,6 +349,7 @@
         html += '<div class="line-row' + (cutoff != null && i >= cutoff ? ' over-time' : '') + '">';
         html += '<div class="line-head"><span class="line-label">Line ' + (i + 1) + '</span></div>';
         html += '<div class="line-math" data-tex="' + e(line.math || '') + '">' + (line.math ? '<span class="ml" data-tex="' + e(line.math) + '">' + e(line.math) + '</span>' : '<span style="color:#9ca3af">(empty)</span>') + '</div>';
+        if (line.reasoning) html += '<div class="line-reasoning"><strong>Student explanation:</strong> ' + e(line.reasoning) + '</div>';
         const a = annotsByLine[i];
         if (a) html += renderAiAnnot(a);
         html += renderTeacherAnnotsForLine(i);
@@ -393,6 +395,7 @@
         working.forEach((line, i) => {
           html += '<div class="line-row"><div class="line-head"><span class="line-label">Line ' + (i + 1) + '</span></div>';
           html += '<div class="line-math" data-tex="' + e(line.math || '') + '">' + (line.math ? '<span class="ml" data-tex="' + e(line.math) + '">' + e(line.math) + '</span>' : '<span style="color:#9ca3af">(empty)</span>') + '</div>';
+          if (line.reasoning) html += '<div class="line-reasoning"><strong>Student explanation:</strong> ' + e(line.reasoning) + '</div>';
           const a = annotsByLine[i];
           if (a) html += renderAiAnnot(a);
           html += '</div>';

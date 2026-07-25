@@ -194,14 +194,25 @@ function shuffleSeeded<T>(arr: T[], seed: number): T[] {
 export function studentTaskView<T extends { questions?: any }>(
   task: T,
   studentId: string,
-  opts?: { revealAnswerKey?: boolean },
+  opts?: { revealAnswerKey?: boolean; hideCriteria?: boolean },
 ): T {
   if (!task || !Array.isArray(task.questions)) return task;
   const revealKey = !!(opts && opts.revealAnswerKey);
+  const hideCriteria = !!(opts && opts.hideCriteria);
   const questions = task.questions.map((q: any) => {
-    if (!q || q.type !== 'multiple_choice' || !Array.isArray(q.options)) return q;
-    const options = shuffleSeeded(q.options, hashSeed(`${studentId}:${q.id}`));
-    const out: any = { ...q, options };
+    if (!q) return q;
+    const out: any = { ...q };
+    if (hideCriteria) delete out.criteria_text;
+    if (q.type !== 'multiple_choice' || !Array.isArray(q.options)) return out;
+    // Feedback-task MC options may carry teacher-authored post-attempt
+    // explanations. Strip them at the same chokepoint as the answer key so a
+    // student cannot inspect a distractor rationale before answering.
+    const studentOptions = q.options.map((option: any) => {
+      if (!option || typeof option !== 'object') return option;
+      const { feedback: _feedback, ...studentOption } = option;
+      return studentOption;
+    });
+    out.options = shuffleSeeded(studentOptions, hashSeed(`${studentId}:${q.id}`));
     if (!revealKey) delete out.correct_option_id;
     return out;
   });

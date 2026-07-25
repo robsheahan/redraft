@@ -1,25 +1,30 @@
 -- ProofReady Row-Level Security policies.
 -- Run this once in the Supabase SQL editor (Project → SQL Editor → New query).
--- Safe to re-run: every statement uses IF NOT EXISTS / DROP IF EXISTS / CREATE OR REPLACE.
+-- Safe to re-run: table creation is conditional and policy drops/revokes are
+-- idempotent.
 --
 -- Context:
--- * All API routes currently use the service-role key, which bypasses RLS by design.
---   These policies protect the data from any client holding only the anon key
---   (the browser). With these policies in place, even a leaked anon key cannot
---   read other students' submissions or other teachers' task notes.
--- * Policies mirror the checks the server-side routes already enforce, so turning
---   RLS on should not break any current flow that uses the service key.
+-- * Application data flows through authenticated API routes using the
+--   service-role key. Browser roles receive no privileges on the base tables.
+-- * The API returns role-scoped projections, so applying this script should not
+--   break a supported browser flow.
 
 -- =========================================================================
--- 1. Enable RLS on the two user-data tables
+-- 1. Enable RLS on the server-only application tables
 -- =========================================================================
 
 alter table public.submissions enable row level security;
 alter table public.tasks       enable row level security;
+alter table public.classes     enable row level security;
+alter table public.class_members enable row level security;
 
 -- =========================================================================
--- 2. submissions: a student can see/write only their own rows.
---    A teacher can see rows that were submitted against a task they own.
+-- 2. submissions: server-only base table.
+--
+-- Row-level ownership is not enough here because an owner could still select
+-- teacher-only JSON columns from their row. All legitimate submission access
+-- goes through service-role API routes that return role-scoped projections.
+-- Browser database roles therefore receive no base-table privileges.
 -- =========================================================================
 
 drop policy if exists "students read own submissions"        on public.submissions;
@@ -27,43 +32,16 @@ drop policy if exists "students insert own submissions"      on public.submissio
 drop policy if exists "students update own submissions"      on public.submissions;
 drop policy if exists "teachers read submissions to own tasks" on public.submissions;
 
-create policy "students read own submissions"
-  on public.submissions for select
-  using ( auth.uid() = student_id );
-
-create policy "students insert own submissions"
-  on public.submissions for insert
-  with check ( auth.uid() = student_id );
-
--- NO student UPDATE policy on submissions (M4 — grade integrity).
--- A blanket "auth.uid() = student_id" UPDATE let a student forge teacher-owned
--- grading columns (total_mark, graded_at, feedback, …) via the anon key. No
--- client flow updates submissions directly — every write goes through a
--- service-role API route (which bypasses RLS) — so students get no UPDATE path.
--- Revoke the table privilege too, as a second layer (see
--- submissions-update-hardening-migration.sql).
-revoke update on public.submissions from anon, authenticated;
-
-create policy "teachers read submissions to own tasks"
-  on public.submissions for select
-  using (
-    task_code is not null
-    and exists (
-      select 1 from public.tasks t
-      where t.code = submissions.task_code
-        and t.teacher_id = auth.uid()
-    )
-  );
+revoke all privileges on table public.submissions from anon, authenticated;
+grant select, insert, update, delete on table public.submissions to service_role;
 
 -- =========================================================================
--- 3. tasks: the teacher who created the task has full access.
---    Students need a narrow read so the "join by code" flow works, but must
---    NOT see the teacher's private notes. We therefore:
---      - allow SELECT of NON-sensitive columns to any authenticated user who
---        knows the code, via a VIEW that excludes the notes column
---      - keep the row-level read policy restricted to the teacher themselves
---    The /api/get-task route already strips `notes` before returning data
---    to students, which is why this split works.
+-- 3. Classes, memberships and tasks: server-only base tables.
+--
+-- Browser flows use /api/class and /api/task. Row ownership is not an
+-- authoritative teacher-role check, and these rows contain fields that require
+-- role-scoped projections. Revoke browser access and leave service-role routes
+-- as the only data boundary.
 -- =========================================================================
 
 drop policy if exists "teachers manage own tasks"  on public.tasks;
@@ -72,22 +50,29 @@ drop policy if exists "teachers insert own tasks"  on public.tasks;
 drop policy if exists "teachers update own tasks"  on public.tasks;
 drop policy if exists "teachers delete own tasks"  on public.tasks;
 
-create policy "teachers read own tasks"
-  on public.tasks for select
-  using ( auth.uid() = teacher_id );
+drop policy if exists "teachers read own classes" on public.classes;
+drop policy if exists "teachers insert own classes" on public.classes;
+drop policy if exists "teachers update own classes" on public.classes;
+drop policy if exists "teachers delete own classes" on public.classes;
+drop policy if exists "members read their classes" on public.classes;
 
-create policy "teachers insert own tasks"
-  on public.tasks for insert
-  with check ( auth.uid() = teacher_id );
+drop policy if exists "students read own memberships" on public.class_members;
+drop policy if exists "students insert own membership" on public.class_members;
+drop policy if exists "students delete own membership" on public.class_members;
+drop policy if exists "teachers read memberships in own classes" on public.class_members;
+drop policy if exists "teachers delete memberships in own classes" on public.class_members;
 
-create policy "teachers update own tasks"
-  on public.tasks for update
-  using ( auth.uid() = teacher_id )
-  with check ( auth.uid() = teacher_id );
+revoke all privileges on table
+  public.classes,
+  public.class_members,
+  public.tasks
+from anon, authenticated;
 
-create policy "teachers delete own tasks"
-  on public.tasks for delete
-  using ( auth.uid() = teacher_id );
+grant select, insert, update, delete on table
+  public.classes,
+  public.class_members,
+  public.tasks
+to service_role;
 
 -- =========================================================================
 -- 4. Rate-limit log table (used by lib/rate-limit.ts to enforce per-user
@@ -122,7 +107,6 @@ create policy "api call log no client access"
 -- another user's data. If they do, stop and investigate.
 -- =========================================================================
 
--- As a logged-in student, this should return only their own submissions:
---   select count(*) from submissions;
--- As a logged-in teacher with no tasks, this should return 0:
---   select count(*) from tasks;
+-- As any anon/authenticated Data API caller, selecting or mutating submissions
+-- should return PostgreSQL 42501 (permission denied). Server routes using the
+-- service role must continue to work.

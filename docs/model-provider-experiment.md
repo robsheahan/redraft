@@ -1,8 +1,9 @@
 # Model provider experiment
 
 ProofReady can route its structured AI workloads to Anthropic or OpenAI without
-changing endpoint code. Anthropic remains the default until the provider
-variables are deliberately changed.
+changing endpoint code. The repository fallback default is Anthropic; the
+current pilot production environment deliberately selects OpenAI for primary
+and fast workloads.
 
 ## Configuration
 
@@ -60,8 +61,10 @@ npm run compare-providers -- --limit=2
 
 The command writes a randomised `outputs.json` and a separate
 `answer-key.json` under `/tmp`. Score the outputs before opening the key. The
-scorecard covers correctness, rubric grounding, marker voice, actionability,
-and fidelity to evidence in the student's draft.
+automated scorecard covers the structured contract, evidence fidelity,
+expected diagnostic observations, priority, cognitive load and guardrails. It
+does not prove subject correctness; the accompanying blind human rubric covers
+diagnostic correctness, marker judgement and real student usefulness.
 
 ## Suggested rollout
 

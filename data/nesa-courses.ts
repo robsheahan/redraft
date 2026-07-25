@@ -161,6 +161,19 @@ for (let year = 7; year <= 10; year++) {
 }
 
 /**
+ * Resolve only a canonical course-list entry. This is the server boundary for
+ * user-supplied course names: case and repeated whitespace may differ, but
+ * prefixes, suffixes and partial names are not accepted.
+ */
+export function getExactNesaCourse(courseName: string): NesaCourse | null {
+  const normalised = courseName.toLowerCase().replace(/\s+/g, " ").trim();
+  if (!normalised) return null;
+  return NESA_COURSES.find(
+    (course) => course.name.toLowerCase().replace(/\s+/g, " ") === normalised,
+  ) || null;
+}
+
+/**
  * Look up the discipline category for a course name.
  * Handles case-insensitive matching and common prefixes like "HSC", "Preliminary".
  */

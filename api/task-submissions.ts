@@ -1,4 +1,5 @@
 import { getUserInfoBatch } from '../lib/user-names.js';
+import { authoritativeRole } from '../lib/auth.js';
 import { withHandler } from '../lib/with-handler.js';
 
 /**
@@ -7,6 +8,9 @@ import { withHandler } from '../lib/with-handler.js';
  */
 
 export default withHandler({ methods: ['GET'], label: 'task-submissions' }, async (req, res, { user, supabase }) => {
+  if (authoritativeRole(user) !== 'teacher') {
+    return res.status(403).json({ error: 'Teacher access is required.' });
+  }
   const taskId = (req.query.task_id as string || '').trim();
   if (!taskId) return res.status(400).json({ error: 'task_id is required.' });
 
@@ -17,7 +21,7 @@ export default withHandler({ methods: ['GET'], label: 'task-submissions' }, asyn
   if (teacherId !== user!.id) return res.status(403).json({ error: 'Not authorised.' });
 
   // ?light=1 (the task-detail list view) omits the heavyweight jsonb columns —
-  // `feedback` (the full three-pass payload per draft) grows with every
+  // `feedback` (the full structured payload per draft) grows with every
   // submission and the list never renders it. The marking screens fetch the
   // full rows. Keep this column list in sync with the submissions schema.
   const light = req.query.light === '1';

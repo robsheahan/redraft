@@ -102,6 +102,9 @@
     .exam-opt { display: flex; align-items: center; gap: 8px; }
     .exam-opt-correct { width: 18px; height: 18px; cursor: pointer; flex-shrink: 0; }
     .exam-opt-text { flex: 1; padding: 8px 10px; border: 1px solid #e8e0d4; border-radius: 6px; font-size: 14px; font-family: inherit; }
+    .exam-opt-fields { flex: 1; display: flex; flex-direction: column; gap: 5px; }
+    .exam-opt-fields .exam-opt-text { width: 100%; }
+    .exam-opt-feedback { width: 100%; padding: 7px 9px; border: 1px solid #e8e0d4; border-radius: 6px; font-size: 12.5px; font-family: inherit; color: #4b5563; background: #fffdf9; }
     .exam-opt-remove { border: 1px solid #e8e0d4; background: #fff; border-radius: 6px; width: 28px; height: 28px; cursor: pointer; color: #6b7280; font-size: 14px; flex-shrink: 0; }
     .exam-opt-remove:hover { border-color: #fca5a5; color: #dc2626; }
     .exam-opt-add { margin-top: 8px; background: #fff; border: 1px dashed #d1bfa3; color: #6b7280; border-radius: 6px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; }
@@ -901,16 +904,20 @@
         ? crypto.randomUUID()
         : 'q-' + Date.now() + '-' + Math.random().toString(36).slice(2);
     }
-    function addEditOption(optList, qid, prefillText) {
+    function addEditOption(optList, qid, prefillText, prefillFeedback) {
       const opt = document.createElement('div');
       opt.className = 'exam-opt';
       opt.dataset.oid = makeQuestionId();
       opt.innerHTML =
         '<input type="radio" name="editcorrect_' + qid + '" class="exam-opt-correct" title="Mark as the correct answer">' +
-        '<input type="text" class="exam-opt-text" placeholder="Answer option">' +
+        '<div class="exam-opt-fields">' +
+          '<input type="text" class="exam-opt-text" placeholder="Answer option">' +
+          '<input type="text" class="exam-opt-feedback" placeholder="Student feedback: explain why this choice is or is not correct">' +
+        '</div>' +
         '<button type="button" class="exam-opt-remove" title="Remove option">&#215;</button>';
       optList.appendChild(opt);
       if (prefillText) opt.querySelector('.exam-opt-text').value = prefillText;
+      if (prefillFeedback) opt.querySelector('.exam-opt-feedback').value = prefillFeedback;
       opt.querySelector('.exam-opt-remove').addEventListener('click', () => {
         if (optList.children.length <= 2) return;
         opt.remove();
@@ -962,7 +969,7 @@
         '<div class="exam-q-options edit-q-options" style="display:none">' +
           '<div class="exam-q-options-list"></div>' +
           '<button type="button" class="exam-opt-add">+ Add option</button>' +
-          '<div class="exam-opt-hint">Select the radio beside the correct answer.</div>' +
+          '<div class="exam-opt-hint">Select the correct answer and add student feedback for every option.</div>' +
         '</div>' +
         '<div class="exam-q-marks edit-q-marks"><label>Marks</label><input type="number" min="1" step="1" value="1"></div>' +
         '<div class="exam-q-attach"></div>';
@@ -1001,7 +1008,7 @@
         applyType();
         optList.innerHTML = '';
         (prefill.options || []).forEach((o) => {
-          const opt = addEditOption(optList, qid, o.text);
+          const opt = addEditOption(optList, qid, o.text, o.feedback || '');
           opt.dataset.oid = o.id;
           if (o.id === prefill.correct_option_id) opt.querySelector('.exam-opt-correct').checked = true;
         });
@@ -1036,7 +1043,11 @@
         const q = { id: row.dataset.qid, type, text, marks: Number.isFinite(marks) ? marks : NaN, attachments: row._attachments || [] };
         if (type === 'multiple_choice') {
           const optEls = Array.from(row.querySelectorAll('.exam-q-options-list .exam-opt'));
-          q.options = optEls.map((o) => ({ id: o.dataset.oid, text: (o.querySelector('.exam-opt-text').value || '').trim() })).filter((o) => o.text);
+          q.options = optEls.map((o) => ({
+            id: o.dataset.oid,
+            text: (o.querySelector('.exam-opt-text').value || '').trim(),
+            feedback: (o.querySelector('.exam-opt-feedback').value || '').trim(),
+          })).filter((o) => o.text);
           const checked = optEls.find((o) => o.querySelector('.exam-opt-correct').checked);
           q.correct_option_id = checked ? checked.dataset.oid : null;
         } else {
@@ -1062,6 +1073,16 @@
         html += '<div class="mq-q-text">' + e(q.text || '') + '</div>';
         if (q.criteria_text && String(q.criteria_text).trim()) {
           html += '<div class="mq-q-crit"><span class="mq-q-crit-label">Marking criteria</span>' + e(q.criteria_text) + '</div>';
+        }
+        if (q.type === 'multiple_choice' && Array.isArray(q.options)) {
+          html += '<div class="mq-q-crit"><span class="mq-q-crit-label">Answer feedback</span>';
+          q.options.forEach(function(option) {
+            html += '<div style="margin-top:6px"><strong>' + e(option.text || '') + '</strong>';
+            if (option.id === q.correct_option_id) html += ' <span class="mq-q-type">correct</span>';
+            if (option.feedback) html += '<div style="color:#6b7280;margin-top:2px">' + e(option.feedback) + '</div>';
+            html += '</div>';
+          });
+          html += '</div>';
         }
         html += '</div>';
       });
@@ -1147,8 +1168,31 @@
 
       html += '<div class="detail-row"><div class="detail-label">Task type</div>';
       html += '<div class="task-types" id="editTypePills">';
-      var TYPES = ['Essay', 'Short answer', 'Report', 'Case study'];
+      var TYPES = [
+        'Short written response',
+        'Extended written response',
+        'Analytical essay',
+        'Comparative response',
+        'Source or stimulus analysis',
+        'Report or proposal',
+        'Practical or scientific report',
+        'Case-study response',
+        'Imaginative or discursive composition',
+        'Reflection or rationale',
+        'Audience-specific composition',
+        'Design or project evaluation',
+        'Language composition',
+        'VET evidence response',
+        'Mixed written responses'
+      ];
       var currentType = (task.task_type || '').trim();
+      var LEGACY_TYPE_MAP = {
+        'essay': 'Analytical essay',
+        'short answer': 'Short written response',
+        'report': 'Report or proposal',
+        'case study': 'Case-study response'
+      };
+      currentType = LEGACY_TYPE_MAP[currentType.toLowerCase()] || currentType;
       TYPES.forEach(function(t) {
         var sel = currentType.toLowerCase() === t.toLowerCase() ? ' selected' : '';
         html += '<button type="button" class="task-type' + sel + '" onclick="selectEditType(this)">' + e(t) + '</button>';
@@ -1459,6 +1503,7 @@
           if (qs[i].type === 'multiple_choice') {
             if (!qs[i].options || qs[i].options.length < 2) { fail('Question ' + (i + 1) + ' needs at least two answer options.'); return; }
             if (!qs[i].correct_option_id) { fail('Question ' + (i + 1) + ' needs the correct answer selected.'); return; }
+            if (qs[i].options.some((option) => !option.feedback)) { fail('Question ' + (i + 1) + ' needs student feedback for every answer option.'); return; }
           }
         }
         updated.questions = qs;

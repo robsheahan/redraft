@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { authoritativeRole } from './auth.js';
 import { getUserInfoBatch, getUsersByEmailDomain } from './user-names.js';
 
 /**
@@ -245,13 +246,14 @@ export async function getSchoolStudentIds(
  *     viewing any school via ?school_id=…
  *   - 'leader'  — explicit school_members leader row (optionally faculty-
  *     scoped via the faculties[] column)
- *   - 'teacher' — default for any authenticated user with no school grant.
- *     Sees only their own classes; school context is best-effort (resolved
- *     via LTI / email-domain if available, otherwise empty).
+ *   - 'teacher' — a caller whose service-controlled app_metadata role is
+ *     teacher and who has no broader school grant. Sees only their own classes;
+ *     school context is best-effort (resolved via LTI / email-domain if
+ *     available, otherwise empty).
  *
- * Returns null only for anonymous callers (no user). Everyone else gets at
- * least 'teacher' access — scope is enforced downstream by callers, not
- * here.
+ * Returns null for anonymous callers and for authenticated students without an
+ * explicit leader/admin grant. Class ownership is not a role: legacy or forged
+ * teacher_id rows must never promote a student into staff insights.
  */
 export interface InsightsAccess {
   schoolId: string;
@@ -260,9 +262,20 @@ export interface InsightsAccess {
   restrictedFaculties: string[] | null;
 }
 
+/** Pure seam for the default (own-class) teacher insights tier. */
+export function canUseTeacherInsightsFallback(
+  user: { app_metadata?: Record<string, unknown> | null } | null | undefined,
+): boolean {
+  return authoritativeRole(user) === 'teacher';
+}
+
 export async function resolveInsightsAccess(
   supabase: SupabaseClient,
-  user: { id: string; email?: string | null } | null,
+  user: {
+    id: string;
+    email?: string | null;
+    app_metadata?: Record<string, unknown> | null;
+  } | null,
   opts: { overrideSchoolId?: string | null; isGlobalAdmin: boolean },
 ): Promise<InsightsAccess | null> {
   if (!user) return null;
@@ -287,13 +300,16 @@ export async function resolveInsightsAccess(
       schoolId = ctx.school_id;
       schoolName = ctx.school_name;
       // ctx.role is 'admin' | 'leader' | null. Null = inferred member only
-      // (LTI/domain) → falls through to default 'teacher'. Global admins
-      // viewing their own school still see it as 'admin'.
+      // (LTI/domain). Only an authoritative teacher may use that fallback.
+      // Global admins viewing their own school still see it as 'admin'.
       if (ctx.role) callerRole = ctx.role;
       else if (opts.isGlobalAdmin) callerRole = 'admin';
+      else if (!canUseTeacherInsightsFallback(user)) return null;
     } else if (opts.isGlobalAdmin) {
       // Global admin with no school context — still an admin.
       callerRole = 'admin';
+    } else if (!canUseTeacherInsightsFallback(user)) {
+      return null;
     }
   }
 

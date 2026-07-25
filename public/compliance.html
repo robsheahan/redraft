@@ -78,9 +78,9 @@
     <h2 id="overview">1. Service overview</h2>
     <p><strong>ProofReady</strong> is a web-based formative-feedback tool that generates AI feedback on student assessment drafts. It is aligned to the NSW HSC syllabus and produces:</p>
     <ul>
-      <li>Holistic written feedback (strengths, improvements, key-term check, priority action).</li>
-      <li>Criterion-by-criterion feedback against the teacher's marking criteria.</li>
-      <li>Inline margin annotations on the student's own draft.</li>
+      <li>A validated evidence map with exact strengths and one to three ordered revision actions.</li>
+      <li>Criterion alignment against the teacher's visible marking criteria.</li>
+      <li>Short, linked annotations on exact quotes from the student's own draft.</li>
     </ul>
     <p>ProofReady does <em>not</em> award marks, replace teacher judgement, act as a reporting mechanism for welfare concerns, or replace any school assessment policy.</p>
 
@@ -167,7 +167,7 @@
       <li><strong>API inputs and outputs are not used to train either provider's models by default.</strong> See <a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener">OpenAI's API data controls</a> and <a href="https://www.anthropic.com/privacy" target="_blank" rel="noopener">Anthropic's privacy information</a>.</li>
       <li>ProofReady sends OpenAI Responses API requests containing student data with <code>store: false</code>. Providers may still retain limited abuse-monitoring data under their published API terms, normally for up to 30 days unless legal or safety exceptions apply.</li>
       <li>ProofReady does not train or fine-tune any model on user submissions.</li>
-      <li>ProofReady does not use submissions for any purpose other than generating the feedback the user requested and storing it so the user and their teacher can review it.</li>
+      <li>ProofReady uses submissions only for the student-feedback and authorised, scope-checked staff-insight purposes described in the Privacy Policy. It does not use submissions for advertising or model training.</li>
     </ul>
 
     <h2 id="breach">8. Breach notification</h2>

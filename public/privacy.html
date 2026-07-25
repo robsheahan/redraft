@@ -113,12 +113,12 @@
         <tr>
           <td>Submission content (students)</td>
           <td>The text of the draft response you submit</td>
-          <td>To generate formative feedback and allow you and your teacher to review earlier drafts</td>
+          <td>To generate formative feedback, support authorised staff insights, and allow review of earlier drafts</td>
         </tr>
         <tr>
           <td>Generated feedback</td>
-          <td>AI-generated feedback, inline annotations, criteria commentary</td>
-          <td>To display feedback to you and persist it for later review</td>
+          <td>Student-facing feedback, inline annotations, criteria commentary, and staff-only diagnostic signals</td>
+          <td>To support student revision and authorised teaching, cohort, and longitudinal insights</td>
         </tr>
         <tr>
           <td>Technical information</td>
@@ -134,6 +134,7 @@
       <li>To generate AI formative feedback on student drafts.</li>
       <li>To allow teachers to create and manage assessment tasks and to review student submissions for their own tasks.</li>
       <li>To let students review their own past drafts and feedback.</li>
+      <li>To provide authorised teachers and school leaders with scoped cohort insights and staff-only longitudinal learning profiles.</li>
       <li>To operate, maintain, secure, and improve the platform.</li>
       <li>To communicate with you about your account (for example, password resets, service notices).</li>
       <li>To investigate abuse, fraud, or breaches of the Terms &amp; Conditions.</li>
@@ -151,7 +152,7 @@
 
     <h2>6. Who can see your information</h2>
     <ul>
-      <li><strong>You</strong> can see all of your own account information, drafts, and feedback.</li>
+      <li><strong>You</strong> can see your own account information, submitted work, marks released by your teacher, and feedback intended for student revision. Staff-only diagnostic signals and longitudinal profiles are not displayed in the student product.</li>
       <li><strong>Your teacher</strong> can see submissions you have made against tasks that teacher created. They cannot see submissions you have made to other teachers' tasks, or drafts you have written without a task code.</li>
       <li><strong>Our sub-processors</strong> process information on our behalf under contract (see section 8 below). They are bound by their own terms and do not use your information for their own purposes.</li>
       <li><strong>We</strong> access data only as necessary to operate, secure, and support the service.</li>
@@ -163,9 +164,9 @@
       <li>Submissions are transmitted over encrypted connections (HTTPS/TLS) to the applicable provider's API.</li>
       <li>API inputs and outputs are not used to train the providers' general AI models by default. ProofReady also sends OpenAI student-data requests with response storage disabled.</li>
       <li>Providers may retain limited data for abuse detection or legal compliance under their published terms.</li>
-      <li>AI-generated feedback is stored in our database so you and your teacher can review it later.</li>
+      <li>Student-facing feedback is stored so you and your teacher can review it later. Staff-only diagnostic outputs are stored separately from the student view and are available only through authorised, scope-checked staff tools.</li>
     </ul>
-    <p><strong>Tasks where students don't see AI feedback.</strong> Teachers can set a task so that students submit once and the teacher marks it directly, without any AI feedback returned to the student. On these tasks, ProofReady still performs a short AI pass over the submission. The output is never shown to the student. It is used only to extract aggregate, anonymous patterns (e.g. recurring weaknesses across the cohort) that feed school-level analytics for teaching and leadership teams. The student's individual writing is not used to train AI models, is not shared outside the school, and is not retained beyond the school's normal data-retention settings.</p>
+    <p><strong>Tasks where students don't see AI feedback.</strong> Teachers can set a task so that students submit once and the teacher marks it directly, without generated feedback returned to the student. On these tasks, ProofReady still performs a short AI pass over the submission. The output is never shown in the student product. It contributes to aggregate cohort patterns and to a staff-only longitudinal learning profile available only to authorised teachers or school leaders whose scope includes that student. The profile synthesis does not receive raw draft text or verbatim draft quotations. The student's writing is not used to train AI models, is not shared outside the school, and is not retained beyond the school's normal data-retention settings.</p>
 
     <h2>8. Service providers (sub-processors)</h2>
     <p>We use the following providers to deliver ProofReady. Each handles only the data necessary for their role.</p>

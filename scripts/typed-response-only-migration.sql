@@ -40,19 +40,7 @@ drop policy if exists "students insert own autosaves" on public.draft_autosaves;
 drop policy if exists "students update own autosaves" on public.draft_autosaves;
 drop policy if exists "students delete own autosaves" on public.draft_autosaves;
 
-create policy "students read own autosaves"
-  on public.draft_autosaves for select
-  using (auth.uid() = student_id);
-
-create policy "students insert own autosaves"
-  on public.draft_autosaves for insert
-  with check (auth.uid() = student_id);
-
-create policy "students update own autosaves"
-  on public.draft_autosaves for update
-  using (auth.uid() = student_id)
-  with check (auth.uid() = student_id);
-
-create policy "students delete own autosaves"
-  on public.draft_autosaves for delete
-  using (auth.uid() = student_id);
+-- Autosave reads/writes all go through /api/draft-autosave. Keep the base table
+-- server-only so a future column cannot silently become browser-readable.
+revoke all privileges on table public.draft_autosaves from anon, authenticated;
+grant select, insert, update, delete on table public.draft_autosaves to service_role;

@@ -1,4 +1,4 @@
--- M4 — submissions UPDATE hardening (grade integrity).
+-- M4 — submissions Data API hardening (grade + hidden-analysis integrity).
 -- Run once in the Supabase SQL editor. Safe to re-run.
 --
 -- THE HOLE: the "students update own submissions" RLS policy
@@ -10,29 +10,30 @@
 --   skill_assessment. Forged marks would surface in the teacher markbook and in
 --   school insights.
 --
--- WHY REMOVING IT IS SAFE: no client flow updates submissions directly. Every
---   submission write (draft save with feedback, submit-for-marking, teacher
---   marking) goes through a service-role API route, which bypasses RLS. The
---   browser only ever READS submissions and autosaves drafts to the separate
---   draft_autosaves table. So students/teachers need no direct UPDATE grant.
+-- WHY REMOVING DIRECT ACCESS IS SAFE: every submission read/write goes through
+-- a service-role API route. Those routes return role-scoped projections; the
+-- browser has no legitimate Data API dependency on the base table.
 
--- 1. Drop the over-broad student UPDATE policy. With RLS enabled and no
---    permitting UPDATE policy, anon/authenticated cannot UPDATE any submission
---    row. service_role bypasses RLS, so the API is unaffected.
+alter table public.submissions enable row level security;
+
+-- Drop every legacy client policy. Row ownership cannot hide sensitive columns
+-- such as silent feedback, skill_assessment, or pre-grade question_marks.
+drop policy if exists "students read own submissions" on public.submissions;
+drop policy if exists "students insert own submissions" on public.submissions;
 drop policy if exists "students update own submissions" on public.submissions;
+drop policy if exists "teachers read submissions to own tasks" on public.submissions;
 
--- 2. Defence in depth at the privilege layer: even if a permissive UPDATE
---    policy were re-added by mistake later, the client roles still lack the
---    UPDATE privilege. service_role keeps its own grant.
-revoke update on public.submissions from anon, authenticated;
+-- Defence in depth at the privilege layer.
+revoke all privileges on table public.submissions from anon, authenticated;
+grant select, insert, update, delete on table public.submissions to service_role;
 
 -- ---------------------------------------------------------------------------
 -- Verify (run these after; both should confirm the lockdown):
---   -- no UPDATE policy on submissions remains:
+--   -- no client policy on submissions remains:
 --   select policyname, cmd from pg_policies
 --     where schemaname = 'public' and tablename = 'submissions';
---   -- anon/authenticated have no UPDATE privilege on submissions:
+--   -- anon/authenticated have no table privilege on submissions:
 --   select grantee, privilege_type from information_schema.role_table_grants
 --     where table_schema = 'public' and table_name = 'submissions'
---       and privilege_type = 'UPDATE';
+--       and grantee in ('anon', 'authenticated');
 -- ---------------------------------------------------------------------------

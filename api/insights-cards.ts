@@ -129,7 +129,7 @@ export default withHandler({ methods: ['GET'], label: 'insights-cards' }, async 
     // Paginate — a school with >1000 in-window submissions would otherwise get an
     // arbitrary, unordered 1000-row subset (wrong card stats, flapping fingerprint).
     // `feedback` is deliberately not selected here — the whole in-scope corpus of
-    // three-pass jsonb blobs would ship on every dashboard load. The only card
+    // structured feedback jsonb blobs would ship on every dashboard load. The only card
     // that reads it (maths errors by category) gets a targeted fetch below.
     rawSubs = await fetchAllRows((from, to) => {
       let q = supabase

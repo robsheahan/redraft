@@ -1,4 +1,5 @@
 import { getUserInfoBatch } from '../lib/user-names.js';
+import { authoritativeRole } from '../lib/auth.js';
 import { withHandler } from '../lib/with-handler.js';
 
 function csvEscape(value: unknown): string {
@@ -32,6 +33,9 @@ function summariseFeedback(fb: any): { overall: string; priority: string; improv
 }
 
 export default withHandler({ methods: ['GET'], label: 'task-csv' }, async (req, res, { user, supabase }) => {
+  if (authoritativeRole(user) !== 'teacher') {
+    return res.status(403).json({ error: 'Teacher access is required.' });
+  }
   const taskId = (req.query.task_id as string || '').trim();
   if (!taskId) return res.status(400).json({ error: 'task_id is required.' });
 

@@ -70,7 +70,7 @@ export default withHandler({ methods: ['POST'], label: 'transcribe-maths-working
     const client = process.env.ANTHROPIC_API_KEY
       ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 0 })
       : undefined;
-    const result = await callTool<{ lines: Array<{ math: string }> }>({
+    const result = await callTool<{ lines: Array<{ math: string; reasoning?: string }> }>({
       client,
       model: 'claude-sonnet-5',
       max_tokens: 2000,
@@ -84,8 +84,11 @@ export default withHandler({ methods: ['POST'], label: 'transcribe-maths-working
     });
 
     const lines = (result.value.lines || [])
-      .map(l => ({ math: typeof l?.math === 'string' ? l.math.trim() : '' }))
-      .filter(l => l.math);
+      .map(l => ({
+        math: typeof l?.math === 'string' ? l.math.trim() : '',
+        reasoning: typeof l?.reasoning === 'string' ? l.reasoning.trim() : '',
+      }))
+      .filter(l => l.math || l.reasoning);
 
     if (lines.length === 0) {
       return res.status(422).json({ error: 'No working could be read from that photo. Try a clearer, well-lit shot — or switch to typing.' });

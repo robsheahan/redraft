@@ -518,6 +518,28 @@
     .annotation-card-header {
       display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
     }
+    .feedback-action-heading {
+      display: flex; align-items: center; gap: 8px;
+    }
+    .feedback-action-id {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 28px; height: 22px; padding: 0 7px; border-radius: 999px;
+      background: #1f2937; color: #fff; font-size: 11px; font-weight: 800;
+      letter-spacing: 0.35px; line-height: 1;
+    }
+    .action-criterion-reference {
+      margin: 8px 0 12px; padding: 7px 10px; border-radius: 7px;
+      background: #f9fafb; color: #4b5563; font-size: 12.5px; line-height: 1.45;
+    }
+    .action-criterion-reference-label {
+      margin-right: 6px; color: #6b7280; font-size: 10.5px;
+      font-weight: 800; text-transform: uppercase; letter-spacing: 0.45px;
+    }
+    .annotation-action-link {
+      margin-left: auto; padding: 3px 7px; border-radius: 999px;
+      background: #fff7ed; color: #c2410c; font-size: 10.5px;
+      font-weight: 800; letter-spacing: 0.2px; white-space: nowrap;
+    }
     .annotation-num-badge {
       width: 22px; height: 22px; border-radius: 50%;
       background: #1f2937; color: #fff; font-size: 12px;
@@ -577,6 +599,11 @@
     .mc-tag-correct { background: #d1fae5; color: #065f46; }
     .mc-tag-chose { background: #e0e7ff; color: #3730a3; }
     .mc-noanswer { font-size: 13px; color: #9ca3af; font-style: italic; margin-top: 4px; }
+    .final-submission-status {
+      border: 1px solid #bfdbfe; border-radius: 10px; padding: 14px 16px;
+      margin-bottom: 18px; background: #eff6ff; color: #1e3a8a;
+    }
+    .final-submission-status strong { display: block; margin-bottom: 4px; }
   </style>
 </head>
 <body>
@@ -822,10 +849,12 @@
       if (taskObj && (taskObj.task_mode === 'quick_task' || taskObj.task_mode === 'marked_task')) { window.location.href = 'submit.html?task=' + encodeURIComponent(taskId); return; }
       var drafts = (draftsData && draftsData.drafts) ? draftsData.drafts : [];
       if (!drafts.length) { window.location.href = 'submit.html?task=' + encodeURIComponent(taskId); return; }
-      // Pick the submission to show: graded > latest-with-feedback > latest.
+      // The locked final row is a first-class history view. Prefer it on direct
+      // load even though feedback_task finals intentionally store feedback:null.
       var graded = drafts.filter(function(d) { return d.graded_at; }).slice(-1)[0];
+      var finalSubmission = drafts.filter(function(d) { return d.submitted_for_marking; }).slice(-1)[0];
       var withFb = drafts.filter(function(d) { return d.feedback; }).slice(-1)[0];
-      var picked = graded || withFb || drafts[drafts.length - 1];
+      var picked = graded || finalSubmission || withFb || drafts[drafts.length - 1];
       var meta = {
         question: picked.question || (taskObj && taskObj.question) || '',
         course: picked.course || (taskObj && taskObj.course) || '',
@@ -850,7 +879,7 @@
       var feedbackDrafts = drafts
         .filter(function(d) { return d && !d.submitted_for_marking; })
         .slice().sort(function(a, b) { return a.draft_version - b.draft_version; });
-      var finalSub = drafts.find(function(d) { return d && d.submitted_for_marking; }) || null;
+      var finalSub = drafts.filter(function(d) { return d && d.submitted_for_marking; }).slice(-1)[0] || null;
       var html = '<div class="draft-nav">';
       html += '<div class="draft-nav-label">You have ' + feedbackDrafts.length + ' draft' + (feedbackDrafts.length !== 1 ? 's' : '') + ':</div>';
       html += '<div class="draft-nav-btns">';
@@ -867,24 +896,64 @@
       return html;
     }
 
+    // A final multi-question take-home row deliberately has feedback:null, so
+    // `fb.kind` alone cannot choose the renderer. Use the stored task family,
+    // the selected row's answer snapshot, and earlier feedback rows as mutually
+    // reinforcing discriminators. This keeps final answers in the per-question
+    // view instead of accidentally treating their serialised transcript as one
+    // essay.
+    function isMultiQuestionFeedbackView(fb, drafts, currentVersion, task, handoffAnswers) {
+      if (fb && fb.kind === 'multi_question') return true;
+      if (
+        task &&
+        task.task_mode === 'feedback_task' &&
+        task.subject_type === 'essay' &&
+        Array.isArray(task.questions) &&
+        task.questions.length > 0
+      ) return true;
+      var rows = Array.isArray(drafts) ? drafts : [];
+      var selected = rows.find(function(d) {
+        return d && Number(d.draft_version) === Number(currentVersion);
+      }) || null;
+      if (selected && Array.isArray(selected.answers) && task?.subject_type !== 'maths') return true;
+      if (!selected && Array.isArray(handoffAnswers) && task?.subject_type !== 'maths') return true;
+      return rows.some(function(d) {
+        return d && d.feedback && d.feedback.kind === 'multi_question';
+      });
+    }
+
     function renderFeedback(fb, meta, drafts, currentVersion, draftText) {
       var task = currentTask || {};
       // Multi-question take-home feedback has its own per-question renderer.
-      if (fb && fb.kind === 'multi_question') {
+      if (isMultiQuestionFeedbackView(fb, drafts, currentVersion, task, initialAnswers)) {
         return renderMultiQuestionFeedback(fb, meta, drafts, currentVersion);
       }
       currentDraftText = draftText || '';  // the draft "Submit for marking" will send
       currentSubmitAnswers = null;         // single-question path submits essay text, not answers
       mqIsMulti = false;
       const MAX_DRAFTS = meta.maxDrafts || 3;
+
+      // Once history is loaded, the selected database row is authoritative for
+      // both work and feedback. This prevents a stale session handoff from
+      // pairing one row's AI output with another row's final response.
+      const currentDraft = (Array.isArray(drafts) ? drafts : []).find(function(d) {
+        return d && d.draft_version === currentVersion;
+      }) || null;
+      const isFinalSubmission = !!(
+        (currentDraft && currentDraft.submitted_for_marking) ||
+        (!currentDraft && meta && meta.submittedForMarking)
+      );
+      if (currentDraft) fb = currentDraft.feedback;
+      // A locked final row is not an AI-feedback draft. In feedback_task it
+      // normally stores null; in quick_task/marked_task it may store silent
+      // analytics signals that are explicitly never student-facing. Either
+      // way, final history shows only the exact response and teacher marking.
+      if (isFinalSubmission) fb = null;
       const annotations = (Array.isArray(fb && fb.inline_suggestions) ? fb.inline_suggestions : [])
         .filter(function(a) { return a && typeof a === 'object' && typeof a.quote === 'string' && typeof a.category === 'string'; });
 
       // Find the current draft row (if drafts array is present) so we can
       // detect teacher grading and render the Marked tab.
-      const currentDraft = (Array.isArray(drafts) ? drafts : []).find(function(d) {
-        return d && d.draft_version === currentVersion;
-      }) || null;
       const teacherGrade = (currentDraft && currentDraft.graded_at) ? currentDraft : null;
       const teacherAnnotations = (teacherGrade && Array.isArray(teacherGrade.teacher_annotations))
         ? teacherGrade.teacher_annotations
@@ -971,12 +1040,21 @@
       // View tabs — show if any tab content is available
       const hasAnnotated = annotations.length > 0 && draftText;
       const hasTeacher = !!teacherGrade;
+      const hasFeedbackView = !!(fb && typeof fb === 'object') || !teacherGrade;
+      // Moving from a marked/final row back to an AI draft must not leave the
+      // only available feedback panel hidden because the previous tab selection
+      // no longer exists on this row.
+      if (activeView === 'teacher' && !hasTeacher) activeView = 'feedback';
+      if (activeView === 'annotated' && !hasAnnotated) activeView = 'feedback';
+      if (!hasFeedbackView && hasTeacher) activeView = 'teacher';
       if (hasAnnotated || hasTeacher) {
         html += '<div class="view-tabs">';
         if (hasTeacher) {
           html += '<button class="view-tab' + (activeView === 'teacher' ? ' active' : '') + '" data-view="teacher" onclick="switchView(\'teacher\')">Marked by your teacher</button>';
         }
-        html += '<button class="view-tab' + (activeView === 'feedback' ? ' active' : '') + '" data-view="feedback" onclick="switchView(\'feedback\')">Feedback</button>';
+        if (hasFeedbackView) {
+          html += '<button class="view-tab' + (activeView === 'feedback' ? ' active' : '') + '" data-view="feedback" onclick="switchView(\'feedback\')">Feedback</button>';
+        }
         if (hasAnnotated) {
           html += '<button class="view-tab' + (activeView === 'annotated' ? ' active' : '') + '" data-view="annotated" onclick="switchView(\'annotated\')">Annotated draft (' + annotations.length + ')</button>';
         }
@@ -990,11 +1068,48 @@
       // marking), show a brief explanation in the feedback tab and skip the
       // section rendering rather than crashing on fb.foo accesses.
       if (!fb || typeof fb !== 'object') {
-        html += '<div class="section"><p class="section-text" style="color:#6b7280">No feedback for this submission — it was submitted directly for marking. Open the &quot;Marked by your teacher&quot; tab to see your mark and comments.</p></div>';
+        if (isFinalSubmission && !teacherGrade) {
+          html += '<div class="final-submission-status"><strong>Submitted for marking</strong>' +
+            'Your teacher has this final response. Your mark and comments will appear here after marking.</div>';
+        } else if (isFinalSubmission && teacherGrade) {
+          html += '<div class="section"><p class="section-text" style="color:#6b7280">' +
+            'This final response did not have an AI feedback round. Open the &quot;Marked by your teacher&quot; tab to see your final mark and comments.</p></div>';
+        } else {
+          html += '<div class="section"><p class="section-text" style="color:#6b7280">No AI feedback was saved for this draft.</p></div>';
+        }
         html += '</div>'; // close #view-feedback
       } else {
 
-      // What you've done well
+      var revisionProgress = fb.revision_progress || null;
+      if (revisionProgress && revisionProgress.is_revision) {
+        html += '<div class="section"><div class="section-title">Since your last draft</div>';
+        if (Array.isArray(revisionProgress.resolved) && revisionProgress.resolved.length) {
+          html += '<div class="criterion-label">Resolved</div><ul class="summary-list">';
+          revisionProgress.resolved.forEach(function(item) { html += '<li>' + e(item) + '</li>'; });
+          html += '</ul>';
+        }
+        if (Array.isArray(revisionProgress.still_working) && revisionProgress.still_working.length) {
+          html += '<div class="criterion-label">Still working on</div><ul class="summary-list">';
+          revisionProgress.still_working.forEach(function(item) { html += '<li>' + e(item) + '</li>'; });
+          html += '</ul>';
+        }
+        html += '</div>';
+      }
+
+      // V2 strengths carry their own exact evidence anchor. Show the evidence
+      // and explanation together so praise is visibly earned, not generic.
+      var anchoredStrengths = Array.isArray(fb.anchored_strengths) ? fb.anchored_strengths : [];
+      if (anchoredStrengths.length) {
+        html += '<div class="section done-well"><div class="section-title">What you should keep</div>';
+        anchoredStrengths.forEach(function(s) {
+          html += '<div class="criterion-card">';
+          if (s.evidence_quote) html += '<div class="criterion-name">“' + e(s.evidence_quote) + '”</div>';
+          if (s.why_it_works) html += '<div class="criterion-text">' + e(s.why_it_works) + '</div>';
+          if (s.keep_doing) html += '<div class="criterion-label">Keep doing this</div><div class="criterion-text">' + e(s.keep_doing) + '</div>';
+          html += '</div>';
+        });
+        html += '</div>';
+      } else {
       const well = getObj(fb.what_youve_done_well);
       if (well.summary || well.detail) {
         const id = 'd' + (detailIdx++);
@@ -1012,8 +1127,31 @@
         }
         html += '</div>';
       }
+      }
 
-      // Key term check
+      // V2 task alignment keeps the judgement and its exact evidence together.
+      // Legacy records fall back to the original key-term card below.
+      var taskAlignment = fb.task_alignment && typeof fb.task_alignment === 'object'
+        ? fb.task_alignment
+        : null;
+      if (taskAlignment && taskAlignment.summary) {
+        var alignmentLabels = {
+          met: 'Task met',
+          partly_met: 'Task partly met',
+          not_yet: 'Task not yet met',
+          not_assessable: 'Not fully assessable from the material provided'
+        };
+        html += '<div class="section verb-check"><div class="section-title">Answering the task</div>';
+        if (taskAlignment.status) {
+          html += '<div class="criterion-label">' + e(alignmentLabels[taskAlignment.status] || taskAlignment.status) + '</div>';
+        }
+        html += '<p class="summary-text">' + e(taskAlignment.summary) + '</p>';
+        if (taskAlignment.evidence_quote) {
+          html += '<div class="criterion-label">Evidence from your draft</div><div class="criterion-text">“' +
+            e(taskAlignment.evidence_quote) + '”</div>';
+        }
+        html += '</div>';
+      } else {
       const verb = getObj(fb.task_verb_check);
       if (verb.summary || verb.detail) {
         const id = 'd' + (detailIdx++);
@@ -1032,7 +1170,49 @@
         }
         html += '</div>';
       }
+      }
 
+      // V2 revision actions are one coherent, prioritised plan. The complete
+      // first action is open by default; students should never have to expand
+      // a vague headline to discover what to do.
+      var revisionActions = Array.isArray(fb.revision_actions) ? fb.revision_actions : [];
+      if (revisionActions.length) {
+        revisionActions.forEach(function(action, actionIndex) {
+          var isFirst = actionIndex === 0;
+          var heading = isFirst ? 'Fix this first' : (actionIndex === 1 ? 'Then' : 'If you have time');
+          var actionId = 'A' + (actionIndex + 1);
+          if (isFirst) {
+            html += '<div class="section top-priority">';
+            html += '<div class="section-title feedback-action-heading"><span class="feedback-action-id">' +
+              e(actionId) + '</span><span>' + heading + '</span></div>';
+          } else {
+            html += '<details class="section improvements"><summary class="section-title feedback-action-heading"><span class="feedback-action-id">' +
+              e(actionId) + '</span><span>' + heading + '</span></summary><div style="margin-top:14px">';
+          }
+          if (action.summary) html += '<p class="summary-text">' + e(action.summary) + '</p>';
+          if (action.criterion_reference) {
+            html += '<div class="action-criterion-reference"><span class="action-criterion-reference-label">Linked criterion</span>' +
+              e(action.criterion_reference) + '</div>';
+          }
+          if (action.anchor && action.anchor.text) {
+            var anchorLabel = action.anchor.kind === 'quote' ? 'Where this shows up' :
+              action.anchor.kind === 'missing_requirement' ? 'Missing task requirement' : 'Where to look';
+            html += '<div class="criterion-label">' + anchorLabel + '</div>';
+            html += '<div class="criterion-text">' + (action.anchor.kind === 'quote' ? '“' : '') +
+              e(action.anchor.text) + (action.anchor.kind === 'quote' ? '”' : '') + '</div>';
+          }
+          if (action.diagnosis) html += '<div class="criterion-label">What is happening</div><div class="criterion-text">' + e(action.diagnosis) + '</div>';
+          if (action.why_it_matters) html += '<div class="criterion-label">Why it matters here</div><div class="criterion-text">' + e(action.why_it_matters) + '</div>';
+          if (Array.isArray(action.steps) && action.steps.length) {
+            html += '<div class="criterion-label">What to do</div><ol class="feedback-list">';
+            action.steps.forEach(function(step) { html += '<li>' + e(step) + '</li>'; });
+            html += '</ol>';
+          }
+          if (action.self_check) html += '<div class="criterion-label">Check your revision</div><div class="criterion-text">' + e(action.self_check) + '</div>';
+          html += isFirst ? '</div>' : '</div></details>';
+        });
+      } else {
+      // Legacy feedback
       // Top priority
       const priority = getObj(fb.top_priority);
       if (priority.summary || priority.detail) {
@@ -1066,6 +1246,7 @@
         }
         html += '</div>';
       }
+      }
 
       // Criteria-specific feedback (from independent Pass 2). Heading
       // switches when the source rubric was band-style — in that case the
@@ -1080,12 +1261,20 @@
       var _hideCritFb = !!task.hide_criteria_from_students && !teacherGrade;
       if (!_hideCritFb && fb.criteria_feedback && Array.isArray(fb.criteria_feedback) && fb.criteria_feedback.length) {
         var criteriaHeading = fb.is_band_rubric
-          ? 'Feedback by quality dimension'
-          : 'Feedback by marking criterion';
-        html += '<div class="section criteria-section"><div class="section-title">' + criteriaHeading + '</div>';
+          ? 'How your draft matches the quality dimensions'
+          : 'How your draft matches the criteria';
+        var isV2Criteria = Number(fb.feedback_version) === 2;
+        html += isV2Criteria
+          ? '<details class="section criteria-section"><summary class="section-title">' + criteriaHeading + '</summary><div style="margin-top:14px">'
+          : '<div class="section criteria-section"><div class="section-title">' + criteriaHeading + '</div>';
         fb.criteria_feedback.forEach(function(cf) {
           html += '<div class="criterion-card">';
           html += '<div class="criterion-name">' + e(cf.criterion || '') + '</div>';
+          if (cf.status) {
+            var statusLabels = { met: 'Met', partly_met: 'Partly met', not_yet: 'Not yet met', not_assessable: 'Not assessable from the material provided' };
+            html += '<div class="criterion-label">' + e(statusLabels[cf.status] || cf.status) + '</div>';
+          }
+          if (cf.evidence_quote) html += '<div class="criterion-text">“' + e(cf.evidence_quote) + '”</div>';
           if (cf.strengths) {
             html += '<div class="criterion-label">Strengths</div>';
             html += '<div class="criterion-text">' + e(cf.strengths) + '</div>';
@@ -1096,7 +1285,7 @@
           }
           html += '</div>';
         });
-        html += '</div>';
+        html += isV2Criteria ? '</div></details>' : '</div>';
       }
 
       // Overall
@@ -1147,7 +1336,10 @@
         html += '<div id="view-annotated"' + (activeView !== 'annotated' ? ' hidden' : '') + '>';
         html += '<div class="annotated-layout">';
         html += '<div class="annotated-draft-text">' + renderAnnotatedDraftHtml(draftText, annotations) + '</div>';
-        html += '<div class="annotated-sidebar">' + renderAnnotationCardsHtml(annotations) + '</div>';
+        var singleV2ActionCount = Number(fb && fb.feedback_version) === 2 && Array.isArray(fb.revision_actions)
+          ? fb.revision_actions.length
+          : 0;
+        html += '<div class="annotated-sidebar">' + renderAnnotationCardsHtml(annotations, singleV2ActionCount) + '</div>';
         html += '</div>';
         html += '</div>';
       }
@@ -1192,6 +1384,18 @@
         html += '<button type="button" class="btn-revise-secondary" id="editDraftBtn" onclick="toggleEditDraft()">Edit</button>';
         html += '</div>';
         html += '</div>';
+      } else if (tId && isFinalSubmission && draftText) {
+        // The locked row is the exact work the teacher receives. Keep it
+        // visible whether marking is pending or complete; never substitute the
+        // text from the preceding AI-feedback draft.
+        html += '<div class="submit-panel">';
+        html += '<div class="submit-panel-title">' + (teacherGrade ? 'Marked submission' : 'Final submission') + '</div>';
+        html += '<div class="submit-panel-sub">' + (teacherGrade
+          ? 'This is the exact response your teacher marked.'
+          : 'This is the exact response you submitted for marking.') + '</div>';
+        html += '<div class="submit-panel-label">Your final submission</div>';
+        html += '<div class="submit-doc">' + draftDocHtml(draftText) + '</div>';
+        html += '</div>';
       } else if (tId && viewingFeedbackDraft && draftText) {
         // Preserved snapshot of an earlier draft.
         html += '<div class="submit-panel">';
@@ -1208,7 +1412,9 @@
 
       const footerText = hasTeacher
         ? 'This is your teacher\'s final mark and feedback. Your feedback drafts are kept here for reference.'
-        : 'This is formative feedback on a draft — not a final mark.';
+        : isFinalSubmission
+          ? 'This is the final response you submitted for marking. Your feedback drafts are kept here for reference.'
+          : 'This is formative feedback on a draft — not a final mark.';
       html += '<div class="footer">' + footerText + '</div>';
 
       container.innerHTML = html;
@@ -1231,6 +1437,10 @@
       var task = currentTask || {};
       var draftList = Array.isArray(drafts) ? drafts : (allDrafts || []);
       var currentDraft = draftList.find(function(d) { return d && d.draft_version === currentVersion; }) || null;
+      var mqIsFinalSubmission = !!(
+        (currentDraft && currentDraft.submitted_for_marking) ||
+        (!currentDraft && meta && meta.submittedForMarking)
+      );
       // Editability: the latest feedback draft of an unlocked task is editable in
       // place (parity with single-question essays); earlier drafts + locked tasks
       // are read-only, preserving each iteration's answers.
@@ -1270,8 +1480,10 @@
       if (className) bits.push(e(className));
       if (task.course || (meta && meta.course)) bits.push(e(task.course || meta.course));
       // The final (submit-for-marking / graded) row is not a numbered draft.
-      if (currentDraft && currentDraft.submitted_for_marking) {
-        bits.push(currentDraft.graded_at ? 'Marked submission' : 'Final submission');
+      if (mqIsFinalSubmission) {
+        bits.push(currentDraft && currentDraft.graded_at
+          ? 'Marked submission'
+          : 'Final submission');
       } else {
         bits.push('Draft ' + (currentVersion || 1) + ' of ' + MAX_DRAFTS);
       }
@@ -1279,9 +1491,23 @@
 
       html += renderDraftNav(draftList, currentVersion);
 
-      if (teacherGrade) {
-        // renderExamTeacherMarkHtml renders its own "Marked by your teacher" hero.
-        html += renderExamTeacherMarkHtml(teacherGrade, task, teacherAnns);
+      // The final row has no AI feedback by design. Render its exact answer
+      // snapshot once, with teacher marks/comments only when that same row has
+      // actually been graded. Historical AI drafts continue below and never
+      // inherit the final row's marking.
+      if (mqIsFinalSubmission) {
+        var finalSubmission = currentDraft || {
+          answers: Array.isArray(initialAnswers) ? initialAnswers : [],
+        };
+        html += teacherGrade
+          ? renderExamTeacherMarkHtml(teacherGrade, task, teacherAnns)
+          : renderFinalMultiQuestionSubmissionHtml(finalSubmission, task);
+        html += '<div class="footer">' + (teacherGrade
+          ? 'This is your teacher’s final mark and feedback. Your earlier feedback drafts are kept here for reference.'
+          : 'This is the final work you submitted for marking. Your earlier feedback drafts are kept here for reference.') + '</div>';
+        container.innerHTML = html;
+        updateMqFeedbackAction();
+        return;
       }
 
       order.forEach(function(qid, idx) {
@@ -1308,7 +1534,13 @@
           html += '<span class="mq-mc-badge">' + (mc.correct ? 'Correct ✓' : 'Not quite') + '</span>';
           if (mc.selected_option_text) html += '<div class="mq-mc-line">Your answer: <strong>' + e(mc.selected_option_text) + '</strong></div>';
           else html += '<div class="mq-mc-line mq-empty">You didn\'t answer this one.</div>';
+          if (mc.selected_option_feedback) {
+            html += '<div class="mq-mc-line"><strong>Why:</strong> ' + e(mc.selected_option_feedback) + '</div>';
+          }
           if (!mc.correct && mc.correct_option_text) html += '<div class="mq-mc-line mq-mc-correct">Correct answer: <strong>' + e(mc.correct_option_text) + '</strong></div>';
+          if (!mc.correct && mc.correct_option_feedback) {
+            html += '<div class="mq-mc-line mq-mc-correct"><strong>Why it fits:</strong> ' + e(mc.correct_option_feedback) + '</div>';
+          }
           html += '</div>';
           if (mqEditable) {
             html += '</div>';  // close mqView
@@ -1331,7 +1563,10 @@
         if (mqEditable) html += '<div id="mqView_' + e(qid) + '">';
         if (answerText && inline.length) {
           html += '<div class="annotated-layout"><div class="annotated-draft-text">' + renderAnnotatedDraftHtml(answerText, inline) + '</div>';
-          html += '<div class="annotated-sidebar">' + renderAnnotationCardsHtml(inline) + '</div></div>';
+          var mqV2ActionCount = qfb && Number(qfb.feedback_version) === 2 && Array.isArray(qfb.revision_actions)
+            ? qfb.revision_actions.length
+            : 0;
+          html += '<div class="annotated-sidebar">' + renderAnnotationCardsHtml(inline, mqV2ActionCount) + '</div></div>';
         } else if (answerText) {
           html += '<div class="mq-answer">' + e(answerText) + '</div>';
         } else {
@@ -1348,41 +1583,145 @@
           return;
         }
 
-        var well = qfb.what_youve_done_well || {};
-        if (Array.isArray(well.summary) && well.summary.length) {
-          html += '<div class="section done-well"><div class="section-title">What you\'ve done well</div><ul class="summary-list">';
-          well.summary.forEach(function(p) { html += '<li>' + e(p) + '</li>'; });
-          html += '</ul></div>';
-        }
-        var pr = qfb.top_priority || {};
-        if (pr.summary) {
-          html += '<div class="section top-priority"><div class="section-title">Top priority</div><p class="summary-text">' + e(pr.summary) + '</p></div>';
-        }
-        if (marks >= 3 && qfb.task_verb_check && qfb.task_verb_check.summary) {
-          html += '<div class="section"><div class="section-title">Answering the question</div><p class="section-text">' + e(qfb.task_verb_check.summary) + '</p></div>';
-        }
-        var impr = qfb.improvements || {};
-        if (Array.isArray(impr.summary) && impr.summary.length) {
-          html += '<div class="section improvements"><div class="section-title">Things to improve</div><ul class="summary-list">';
-          impr.summary.forEach(function(p) { html += '<li>' + e(p) + '</li>'; });
-          html += '</ul>';
-          if (Array.isArray(impr.detail) && impr.detail.length) {
-            html += '<ul class="feedback-list">';
-            impr.detail.forEach(function(p, i) { html += '<li><span class="improvement-number">' + (i + 1) + '</span>' + e(p) + '</li>'; });
+        var mqProgress = qfb.revision_progress || null;
+        if (mqProgress && mqProgress.is_revision) {
+          html += '<div class="section"><div class="section-title">Since your last draft</div>';
+          if (Array.isArray(mqProgress.resolved) && mqProgress.resolved.length) {
+            html += '<div class="criterion-label">Resolved</div><ul class="summary-list">';
+            mqProgress.resolved.forEach(function(item) { html += '<li>' + e(item) + '</li>'; });
+            html += '</ul>';
+          }
+          if (Array.isArray(mqProgress.still_working) && mqProgress.still_working.length) {
+            html += '<div class="criterion-label">Still working on</div><ul class="summary-list">';
+            mqProgress.still_working.forEach(function(item) { html += '<li>' + e(item) + '</li>'; });
             html += '</ul>';
           }
           html += '</div>';
         }
-        if (Array.isArray(qfb.criteria_feedback) && qfb.criteria_feedback.length) {
-          var ch = qfb.is_band_rubric ? 'Feedback by quality dimension' : 'Feedback by marking criterion';
-          html += '<div class="section criteria-section"><div class="section-title">' + ch + '</div>';
+
+        var mqStrengths = Array.isArray(qfb.anchored_strengths) ? qfb.anchored_strengths : [];
+        if (mqStrengths.length) {
+          html += '<div class="section done-well"><div class="section-title">What you should keep</div>';
+          mqStrengths.forEach(function(s) {
+            html += '<div class="criterion-card">';
+            if (s.evidence_quote) html += '<div class="criterion-name">“' + e(s.evidence_quote) + '”</div>';
+            if (s.why_it_works) html += '<div class="criterion-text">' + e(s.why_it_works) + '</div>';
+            if (s.keep_doing) html += '<div class="criterion-label">Keep doing this</div><div class="criterion-text">' + e(s.keep_doing) + '</div>';
+            html += '</div>';
+          });
+          html += '</div>';
+        } else {
+          var well = qfb.what_youve_done_well || {};
+          if (Array.isArray(well.summary) && well.summary.length) {
+            html += '<div class="section done-well"><div class="section-title">What you\'ve done well</div><ul class="summary-list">';
+            well.summary.forEach(function(p) { html += '<li>' + e(p) + '</li>'; });
+            html += '</ul></div>';
+          }
+        }
+
+        var mqTaskAlignment = qfb.task_alignment && typeof qfb.task_alignment === 'object'
+          ? qfb.task_alignment
+          : null;
+        if (mqTaskAlignment && mqTaskAlignment.summary) {
+          var mqAlignmentLabels = {
+            met: 'Task met',
+            partly_met: 'Task partly met',
+            not_yet: 'Task not yet met',
+            not_assessable: 'Not fully assessable from the material provided'
+          };
+          html += '<div class="section"><div class="section-title">Answering the question</div>';
+          if (mqTaskAlignment.status) {
+            html += '<div class="criterion-label">' +
+              e(mqAlignmentLabels[mqTaskAlignment.status] || mqTaskAlignment.status) + '</div>';
+          }
+          html += '<p class="section-text">' + e(mqTaskAlignment.summary) + '</p>';
+          if (mqTaskAlignment.evidence_quote) {
+            html += '<div class="criterion-label">Evidence from your answer</div><div class="criterion-text">“' +
+              e(mqTaskAlignment.evidence_quote) + '”</div>';
+          }
+          html += '</div>';
+        } else if (qfb.task_verb_check && qfb.task_verb_check.summary) {
+          html += '<div class="section"><div class="section-title">Answering the question</div><p class="section-text">' + e(qfb.task_verb_check.summary) + '</p></div>';
+        }
+
+        var mqActions = Array.isArray(qfb.revision_actions) ? qfb.revision_actions : [];
+        if (mqActions.length) {
+          mqActions.forEach(function(action, actionIndex) {
+            var isFirstAction = actionIndex === 0;
+            var mqActionId = 'A' + (actionIndex + 1);
+            if (isFirstAction) {
+              html += '<div class="section top-priority">';
+              html += '<div class="section-title feedback-action-heading"><span class="feedback-action-id">' +
+                e(mqActionId) + '</span><span>Fix this first</span></div>';
+            } else {
+              html += '<details class="section improvements"><summary class="section-title feedback-action-heading"><span class="feedback-action-id">' +
+                e(mqActionId) + '</span><span>' + (actionIndex === 1 ? 'Then' : 'If you have time') + '</span></summary><div style="margin-top:14px">';
+            }
+            if (action.summary) html += '<p class="summary-text">' + e(action.summary) + '</p>';
+            if (action.criterion_reference) {
+              html += '<div class="action-criterion-reference"><span class="action-criterion-reference-label">Linked criterion</span>' +
+                e(action.criterion_reference) + '</div>';
+            }
+            if (action.anchor && action.anchor.text) {
+              html += '<div class="criterion-label">' + (action.anchor.kind === 'quote' ? 'Where this shows up' : 'Where to look') + '</div>';
+              html += '<div class="criterion-text">' + (action.anchor.kind === 'quote' ? '“' : '') + e(action.anchor.text) + (action.anchor.kind === 'quote' ? '”' : '') + '</div>';
+            }
+            if (action.diagnosis) html += '<div class="criterion-label">What is happening</div><div class="criterion-text">' + e(action.diagnosis) + '</div>';
+            if (action.why_it_matters) html += '<div class="criterion-label">Why it matters here</div><div class="criterion-text">' + e(action.why_it_matters) + '</div>';
+            if (Array.isArray(action.steps) && action.steps.length) {
+              html += '<div class="criterion-label">What to do</div><ol class="feedback-list">';
+              action.steps.forEach(function(step) { html += '<li>' + e(step) + '</li>'; });
+              html += '</ol>';
+            }
+            if (action.self_check) html += '<div class="criterion-label">Check your revision</div><div class="criterion-text">' + e(action.self_check) + '</div>';
+            html += isFirstAction ? '</div>' : '</div></details>';
+          });
+        } else {
+          var pr = qfb.top_priority || {};
+          if (pr.summary) {
+            html += '<div class="section top-priority"><div class="section-title">Top priority</div><p class="summary-text">' + e(pr.summary) + '</p></div>';
+          }
+          var impr = qfb.improvements || {};
+          if (Array.isArray(impr.summary) && impr.summary.length) {
+            html += '<div class="section improvements"><div class="section-title">Things to improve</div><ul class="summary-list">';
+            impr.summary.forEach(function(p) { html += '<li>' + e(p) + '</li>'; });
+            html += '</ul>';
+            if (Array.isArray(impr.detail) && impr.detail.length) {
+              html += '<ul class="feedback-list">';
+              impr.detail.forEach(function(p, i) { html += '<li><span class="improvement-number">' + (i + 1) + '</span>' + e(p) + '</li>'; });
+              html += '</ul>';
+            }
+            html += '</div>';
+          }
+        }
+        var mqHideCriteriaFeedback = !!task.hide_criteria_from_students && !teacherGrade;
+        if (!mqHideCriteriaFeedback && Array.isArray(qfb.criteria_feedback) && qfb.criteria_feedback.length) {
+          var ch = qfb.is_band_rubric ? 'How your answer matches the quality dimensions' : 'How your answer matches the criteria';
+          var mqV2Criteria = Number(qfb.feedback_version) === 2;
+          html += mqV2Criteria
+            ? '<details class="section criteria-section"><summary class="section-title">' + ch + '</summary><div style="margin-top:14px">'
+            : '<div class="section criteria-section"><div class="section-title">' + ch + '</div>';
           qfb.criteria_feedback.forEach(function(cf) {
             html += '<div class="criterion-card"><div class="criterion-name">' + e(cf.criterion || '') + '</div>';
+            if (cf.status) {
+              var mqStatusLabels = { met: 'Met', partly_met: 'Partly met', not_yet: 'Not yet met', not_assessable: 'Not assessable from the material provided' };
+              html += '<div class="criterion-label">' + e(mqStatusLabels[cf.status] || cf.status) + '</div>';
+            }
+            if (cf.evidence_quote) html += '<div class="criterion-text">“' + e(cf.evidence_quote) + '”</div>';
             if (cf.strengths) html += '<div class="criterion-label">Strengths</div><div class="criterion-text">' + e(cf.strengths) + '</div>';
             if (cf.improvements) html += '<div class="criterion-label">To improve</div><div class="criterion-text">' + e(cf.improvements) + '</div>';
             html += '</div>';
           });
+          html += mqV2Criteria ? '</div></details>' : '</div>';
+        }
+        if (qfb.overall && (qfb.overall.summary || qfb.overall.detail)) {
+          html += '<div class="section overall"><div class="section-title">Overall</div>';
+          if (qfb.overall.summary) html += '<p class="summary-text">' + e(qfb.overall.summary) + '</p>';
+          if (qfb.overall.detail && qfb.overall.detail !== qfb.overall.summary) html += '<p class="section-text">' + e(qfb.overall.detail) + '</p>';
           html += '</div>';
+        }
+        if (qfb.self_check) {
+          html += '<div class="section self-check"><div class="section-title">Self-check before resubmitting</div><p class="section-text">' + e(qfb.self_check) + '</p></div>';
         }
         html += '</div>'; // mq-block
       });
@@ -1425,6 +1764,40 @@
 
       container.innerHTML = html;
       updateMqFeedbackAction();
+    }
+
+    function renderFinalMultiQuestionSubmissionHtml(submission, task) {
+      var answers = Array.isArray(submission && submission.answers)
+        ? submission.answers.filter(function(answer) { return answer && typeof answer === 'object'; })
+        : [];
+      var taskQuestions = Array.isArray(task && task.questions) ? task.questions : [];
+      var html = '<div class="final-submission-status"><strong>Submitted for marking</strong>' +
+        'Your teacher has these final answers. Marks and comments will appear here after marking.</div>';
+      if (!answers.length) {
+        return html + '<div class="exam-graded-block"><div class="exam-graded-answer"><span class="empty-answer">No final answers were recorded.</span></div></div>';
+      }
+      answers.forEach(function(answer, index) {
+        var q = taskQuestions.find(function(question) { return question && question.id === answer.question_id; }) || null;
+        var questionText = answer.question_text || (q && q.text) || '';
+        var maxMarks = answer.marks != null ? answer.marks : (q && q.marks);
+        html += '<div class="exam-graded-block">';
+        html += '<div class="exam-graded-head"><span class="exam-graded-num">Question ' + (index + 1) + '</span>';
+        if (maxMarks != null) {
+          html += '<span class="exam-answer-marks">' + e(String(maxMarks)) + ' mark' + (Number(maxMarks) === 1 ? '' : 's') + '</span>';
+        }
+        html += '</div>';
+        if (questionText) html += '<div class="exam-graded-q">' + e(questionText) + '</div>';
+        if (answer.type === 'multiple_choice') {
+          // Never trust cached/session task state for an ungraded final view:
+          // explicitly remove the key before reusing the read-only MC renderer.
+          var studentSafeQuestion = q ? Object.assign({}, q, { correct_option_id: null }) : null;
+          html += renderExamGradedMc(answer, studentSafeQuestion);
+        } else {
+          html += renderExamAnswerAnnotated(typeof answer.text === 'string' ? answer.text : '', []);
+        }
+        html += '</div>';
+      });
+      return html;
     }
 
     function renderTeacherMarkHtml(grade, task, anns, draftText) {
@@ -1489,9 +1862,14 @@
     // Multi-question exam — student's graded view: per-question mark, answer,
     // annotations, and (post-grading) the MC correct answer.
     function renderExamTeacherMarkHtml(grade, task, anns) {
-      const answers = grade.answers || [];
+      const answers = Array.isArray(grade.answers)
+        ? grade.answers.filter(answer => answer && typeof answer === 'object')
+        : [];
       const qmarks = Array.isArray(grade.question_marks) ? grade.question_marks : [];
-      const markFor = (qid) => { const m = qmarks.find(x => x.question_id === qid); return m ? m.mark : null; };
+      const markFor = (qid) => {
+        const m = qmarks.find(x => x && x.question_id === qid);
+        return m && m.mark != null ? m.mark : null;
+      };
       const total = grade.total_mark != null ? grade.total_mark : '—';
       const max = task.total_marks || '—';
 
@@ -1510,12 +1888,14 @@
       html += '</div>';
 
       answers.forEach((a, i) => {
-        const q = (task.questions || []).find(x => x.id === a.question_id) || null;
+        const q = (Array.isArray(task.questions) ? task.questions : []).find(x => x && x.id === a.question_id) || null;
         const m = markFor(a.question_id);
+        const questionText = a.question_text || (q && q.text) || '';
+        const maxMarks = a.marks != null ? a.marks : (q && q.marks);
         html += '<div class="exam-graded-block">';
         html += '<div class="exam-graded-head"><span class="exam-graded-num">Question ' + (i + 1) + '</span>';
-        html += '<span class="exam-graded-mark">' + (m != null ? e(String(m)) : '—') + ' / ' + e(String(a.marks)) + '</span></div>';
-        html += '<div class="exam-graded-q">' + e(a.question_text || '') + '</div>';
+        html += '<span class="exam-graded-mark">' + (m != null ? e(String(m)) : '—') + ' / ' + (maxMarks != null ? e(String(maxMarks)) : '—') + '</span></div>';
+        if (questionText) html += '<div class="exam-graded-q">' + e(questionText) + '</div>';
         if (a.type === 'multiple_choice') {
           html += renderExamGradedMc(a, q);
         } else {
@@ -1635,13 +2015,20 @@
       return html;
     }
 
-    function renderAnnotationCardsHtml(annotations) {
+    function renderAnnotationCardsHtml(annotations, actionCount) {
       return annotations.map(function(a, i) {
         var label = CATEGORY_LABELS[a.category] || a.category;
+        var linkedAction = a.category !== 'strength'
+          && Number.isInteger(a.linked_improvement_index)
+          && a.linked_improvement_index >= 0
+          && a.linked_improvement_index < Number(actionCount || 0)
+          ? 'A' + (a.linked_improvement_index + 1)
+          : null;
         return '<div class="annotation-card annotation-card--' + e(a.category) + '" id="ann-card-' + i + '" onclick="focusAnnotation(' + i + ')">'
           + '<div class="annotation-card-header">'
           + '<span class="annotation-num-badge">' + (i + 1) + '</span>'
           + '<span class="annotation-category">' + e(label) + '</span>'
+          + (linkedAction ? '<span class="annotation-action-link">Linked to ' + e(linkedAction) + '</span>' : '')
           + '</div>'
           + '<div class="annotation-quote">"' + e(a.quote) + '"</div>'
           + '<div class="annotation-comment">' + e(a.comment) + '</div>'

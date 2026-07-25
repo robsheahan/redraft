@@ -3,8 +3,9 @@
  *
  * The task carries a `questions` array (lib/feedback-questions.ts); the student
  * submits an `answers` array ([{ question_id, text }]). Each question gets its
- * own AI feedback, with depth scaling to the question's marks (concise Haiku for
- * short answers, full Sonnet three-pass for extended responses) — see
+ * own AI feedback, with depth scaling to the question's marks (a concise
+ * validated plan for short answers and a fuller validated plan with linked
+ * annotations for extended responses) — see
  * lib/multi-question-feedback.ts.
  *
  * Mirrors the single-question (generate-feedback) and maths (generate-maths-
@@ -32,6 +33,17 @@ const MAX_DRAFTS = 3;
 const MAX_TOTAL_CHARS = 50000; // summed across all answers — bounds cost
 
 interface SubmittedAnswer { text: string; selected_option_id: string }
+
+/** A submission is atomic from the student's perspective: every attempted
+ * question must have accepted feedback before any draft is stored. A missing
+ * result is treated as a failure as defensively as an explicit `ok: false`. */
+export function failedAttemptedQuestionIds(
+  results: Array<{ question_id: string; ok: boolean }>,
+  attemptedQuestionIds: string[],
+): string[] {
+  const byId = new Map(results.map((result) => [result.question_id, result]));
+  return attemptedQuestionIds.filter((id) => byId.get(id)?.ok !== true);
+}
 
 function normaliseAnswerText(value: unknown): string {
   return typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : '';
@@ -74,13 +86,66 @@ function sanitiseAnswers(input: any): Map<string, SubmittedAnswer> {
   return out;
 }
 
-/** A multiple-choice question is objective — mark it deterministically (no LLM)
- *  and reveal the correct answer in the feedback (formative; the take-home loop
- *  is for learning, "Submit for marking" is the summative gate). */
-function markMcQuestion(q: FeedbackQuestion, a: SubmittedAnswer | undefined) {
+/**
+ * A non-empty MC selection must match an option stored on that question.
+ * Validate the complete request before deterministic marking: otherwise a
+ * forged id could enter the "attempted" branch and receive the hidden answer
+ * key and teacher explanations despite not selecting a real option.
+ */
+export function invalidMcOptionQuestionIds(
+  questions: FeedbackQuestion[],
+  submitted: ReadonlyMap<string, { selected_option_id?: string | null }>,
+): string[] {
+  return questions
+    .filter((q) => q.type === 'multiple_choice')
+    .filter((q) => {
+      const selectedId = submitted.get(q.id)?.selected_option_id || '';
+      return !!selectedId && !(q.options || []).some((option) => option.id === selectedId);
+    })
+    .map((q) => q.id);
+}
+
+/** A multiple-choice question is objective — mark it deterministically (no LLM).
+ * Attempted questions reveal the answer and option explanations for formative
+ * use. Unanswered questions return a renderer-compatible empty result without
+ * copying any answer-key or teacher-authored option feedback into the payload. */
+export function markMcQuestion(q: FeedbackQuestion, a: SubmittedAnswer | undefined) {
   const opts = q.options || [];
   const selId = a?.selected_option_id || null;
-  const selOpt = selId ? opts.find((o) => o.id === selId) : null;
+  if (!selId) {
+    return {
+      question_id: q.id,
+      type: 'multiple_choice' as const,
+      marks: q.marks,
+      ok: true,
+      mc: {
+        selected_option_id: null,
+        selected_option_text: null,
+        correct: false,
+        unanswered: true,
+      },
+      skill_assessment: [] as any[],
+    };
+  }
+
+  const selOpt = opts.find((o) => o.id === selId) || null;
+  // Defence in depth: the endpoint rejects this before marking, but this helper
+  // itself must never reveal a key or explanation for an invalid selection.
+  if (!selOpt) {
+    return {
+      question_id: q.id,
+      type: 'multiple_choice' as const,
+      marks: q.marks,
+      ok: false,
+      mc: {
+        selected_option_id: null,
+        selected_option_text: null,
+        correct: false,
+        invalid_selection: true,
+      },
+      skill_assessment: [] as any[],
+    };
+  }
   const correctOpt = opts.find((o) => o.id === q.correct_option_id) || null;
   return {
     question_id: q.id,
@@ -92,6 +157,8 @@ function markMcQuestion(q: FeedbackQuestion, a: SubmittedAnswer | undefined) {
       selected_option_text: selOpt ? selOpt.text : null,
       correct_option_id: q.correct_option_id || null,
       correct_option_text: correctOpt ? correctOpt.text : null,
+      selected_option_feedback: selOpt?.feedback || null,
+      correct_option_feedback: correctOpt?.feedback || null,
       correct: !!selOpt && selOpt.id === q.correct_option_id,
     },
     skill_assessment: [] as any[],
@@ -159,7 +226,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
   // cap and spend Anthropic calls blind.
   const { data: priorSubs, error: priorErr } = await supabase
     .from('submissions')
-    .select('draft_version, answers')
+    .select('draft_version, answers, feedback')
     .eq('student_id', user.id)
     .eq('task_id', task_id)
     .order('draft_version', { ascending: true });
@@ -174,8 +241,14 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
   const draftVersion = priorCount + 1;
 
   const questions = task.questions as FeedbackQuestion[];
-  const qById = new Map(questions.map((q) => [q.id, q]));
   const submitted = sanitiseAnswers(answers);
+  const invalidOptionQuestionIds = invalidMcOptionQuestionIds(questions, submitted);
+  if (invalidOptionQuestionIds.length > 0) {
+    return res.status(400).json({
+      code: 'INVALID_OPTION_SELECTION',
+      error: 'One or more selected answer options is invalid. Refresh the task and try again.',
+    });
+  }
   // A text question is answered when it has text; an MC question when an option
   // is selected.
   const wasAnswered = (q: FeedbackQuestion): boolean => {
@@ -232,16 +305,44 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
       if (q.type === 'multiple_choice') {
         return Promise.resolve(markMcQuestion(q, submitted.get(q.id)));
       }
+      // Exam-style hidden criteria are not part of the student's formative
+      // context. Omitting them from generation prevents both direct
+      // criterion-card disclosure and close paraphrases leaking through the
+      // holistic fields. The teacher still sees the original criteria when
+      // marking after submission.
+      const feedbackQuestion = task.hide_criteria_from_students
+        ? { ...q, criteria_text: undefined }
+        : q;
+      const priorQuestionDrafts = (priorSubs || []).map((sub: any) => {
+        const priorAnswer = Array.isArray(sub.answers)
+          ? sub.answers.find((answer: any) => answer?.question_id === q.id)
+          : null;
+        const priorQuestionFeedback = Array.isArray(sub.feedback?.questions)
+          ? sub.feedback.questions.find((item: any) => item?.question_id === q.id)
+          : null;
+        return {
+          draft_text: typeof priorAnswer?.text === 'string' ? priorAnswer.text : '',
+          feedback: priorQuestionFeedback || null,
+          draft_version: Number(sub.draft_version) || 1,
+        };
+      }).filter((item: any) => item.draft_text.trim());
       return generateQuestionFeedback({
         client,
-        question: q,
+        question: feedbackQuestion,
         answerText: submitted.get(q.id)?.text || '',
         course,
         discipline,
         yearLevel,
         outcomes,
+        sharedInstructions: task.instructions || null,
+        unavailableAttachmentCount:
+          (Array.isArray(task.teacher_attachments) ? task.teacher_attachments.length : 0)
+          + (Array.isArray(q.attachments) ? q.attachments.length : 0)
+          + (Array.isArray(student_attachments) ? student_attachments.length : 0),
         teacherNotes: task.notes || null,
         taskType: task.task_type || null,
+        priorDrafts: priorQuestionDrafts,
+        draftVersion,
         holisticSystem,
         readiness,
         onError: (err, stage) => {
@@ -252,15 +353,16 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
     }));
     console.log('[generate-multi-feedback] (', questions.length, 'questions) in', Date.now() - t0, 'ms');
 
-    // If no question that the student actually attempted produced feedback, the
-    // whole thing failed — surface a retry without consuming a draft, and log
-    // the underlying reason(s) so this isn't an opaque 502.
-    const anyRealFeedback = results.some((r) => {
-      const q = qById.get(r.question_id);
-      return r.ok && !!q && wasAnswered(q);
-    });
-    if (!anyRealFeedback) {
-      console.error('[generate-multi-feedback] all questions failed:', qErrors.join(' | ') || '(no error captured)');
+    // Never consume a draft with a hole in its feedback. Blank, unattempted
+    // questions may remain empty; every attempted question is load-bearing.
+    const attemptedQuestionIds = questions.filter(wasAnswered).map((q) => q.id);
+    const failedQuestionIds = failedAttemptedQuestionIds(results, attemptedQuestionIds);
+    if (failedQuestionIds.length) {
+      console.error(
+        '[generate-multi-feedback] attempted question feedback failed:',
+        failedQuestionIds.join(', '),
+        qErrors.join(' | ') || '(no error captured)',
+      );
       return res.status(502).json({
         error: 'Could not generate feedback. Please try again — your work was not lost.',
         detail: qErrors[0] || undefined,
@@ -330,11 +432,44 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
       student_attachments: Array.isArray(student_attachments) ? student_attachments.slice(0, 5) : [],
     }).select('id').single();
     // 23505 = a concurrent/duplicate submit already stored this draft_version
-    // (double-click). The student still gets their feedback; skip the side-effects
-    // the winning request already ran.
+    // (double-click). Return the persisted winner and leave its request
+    // responsible for side-effects; never run them twice from the loser.
     if (insertErr && (insertErr as any).code === '23505') {
       console.warn('[generate-multi-feedback] duplicate draft insert ignored (idempotent)', { task_id, user_id: user.id, draftVersion });
-      return res.status(200).json(successPayload);
+      const { data: persistedWinner, error: winnerErr } = await supabase
+        .from('submissions')
+        .select('feedback, answers, draft_version, submitted_for_marking')
+        .eq('student_id', user.id)
+        .eq('task_id', task_id)
+        .eq('draft_version', draftVersion)
+        .limit(1)
+        .maybeSingle();
+      if (winnerErr || !persistedWinner) {
+        captureError(winnerErr || new Error('Duplicate winner not found'), {
+          stage: 'submission-duplicate-read-multi',
+          task_id,
+          user_id: user.id,
+        });
+        return res.status(500).json({ error: 'Your submission was saved, but could not be reloaded. Please refresh.' });
+      }
+      if (
+        persistedWinner.submitted_for_marking === true
+        || persistedWinner.feedback?.kind !== 'multi_question'
+        || !Array.isArray(persistedWinner.feedback?.questions)
+      ) {
+        return res.status(409).json({
+          code: 'SUBMISSION_STATE_CHANGED',
+          error: 'This task was submitted or changed in another tab. Refresh to see its current state.',
+        });
+      }
+      return res.status(200).json({
+        feedback: persistedWinner.feedback,
+        answers: persistedWinner.answers,
+        meta: {
+          ...successPayload.meta,
+          draftVersion: Number(persistedWinner.draft_version) || draftVersion,
+        },
+      });
     }
     if (insertErr) {
       captureError(insertErr, { stage: 'submission-insert-multi', task_id, user_id: user.id });

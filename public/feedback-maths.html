@@ -53,6 +53,7 @@
     .line-left { min-width: 0; }
     .line-label { font-size: 11px; font-weight: 700; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px; }
     .line-math { padding: 8px 10px; border: 1px solid #f0e6d6; border-radius: 8px; background: #fdf6ee; font-size: 16px; line-height: 1.4; color: #111827; overflow-x: auto; }
+    .line-reasoning { margin-top: 6px; padding: 8px 10px; border-left: 3px solid #d1d5db; background: #f9fafb; color: #4b5563; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
     .line-reason { margin-top: 6px; font-size: 13px; color: #6b7280; font-style: italic; }
     .line-right { padding-top: 18px; }
     .annot { display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; border-radius: 8px; font-size: 13.5px; line-height: 1.55; }
@@ -113,6 +114,30 @@
     .part-section .part-fb-label { font-size: 18px; font-weight: 800; color: #111827; }
     .part-section .part-fb-marks { font-size: 12px; font-weight: 600; color: #9ca3af; }
     .part-section .part-fb-text { font-size: 14px; line-height: 1.6; color: #374151; margin-bottom: 12px; padding: 10px 12px; background: #fdf6ee; border: 1px solid #e8e0d4; border-radius: 8px; }
+    .draft-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
+    .draft-nav-label { color: #6b7280; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; margin-right: 2px; }
+    .draft-link, .draft-status {
+      display: inline-flex; align-items: center; min-height: 34px; padding: 7px 11px;
+      border-radius: 8px; font-size: 12.5px; font-weight: 700; text-decoration: none;
+    }
+    .draft-link { color: #4b5563; background: #fff; border: 1px solid #e5e7eb; }
+    .draft-link:hover { border-color: #ed7615; color: #c65f0d; }
+    .draft-link.is-current { color: #9a480b; background: #fef3e6; border-color: #f6c796; }
+    .draft-status { color: #1e40af; background: #eff6ff; border: 1px solid #bfdbfe; }
+    .workflow-card { border-left: 4px solid #ed7615; }
+    .workflow-title { font-size: 17px; font-weight: 800; margin-bottom: 6px; }
+    .workflow-copy { color: #4b5563; font-size: 14px; line-height: 1.55; }
+    .workflow-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+    .workflow-btn {
+      display: inline-flex; align-items: center; justify-content: center; min-height: 42px;
+      padding: 10px 16px; border-radius: 9px; font-family: inherit; font-size: 14px;
+      font-weight: 700; cursor: pointer; text-decoration: none;
+    }
+    .workflow-btn.primary { color: #fff; background: #ed7615; border: 1px solid #ed7615; }
+    .workflow-btn.primary:hover { background: #d4690f; }
+    .workflow-btn.secondary { color: #374151; background: #fff; border: 1px solid #d1d5db; }
+    .workflow-btn.secondary:hover { border-color: #6b7280; }
+    .workflow-btn:disabled { opacity: 0.55; cursor: wait; }
     .footer { margin-top: 18px; padding: 16px; text-align: center; font-size: 13px; color: #9ca3af; }
     .empty-state { background: #fff; border-radius: 12px; padding: 40px; text-align: center; color: #6b7280; }
     .site-footer { text-align: center; padding: 24px; font-size: 13px; color: #9ca3af; border-top: 1px solid #e8e0d4; }
@@ -121,6 +146,7 @@
     @media (max-width: 720px) {
       .line-row { grid-template-columns: 1fr; gap: 8px; }
       .line-right { padding-top: 0; }
+      .workflow-actions, .workflow-btn { width: 100%; }
     }
   </style>
 </head>
@@ -141,24 +167,28 @@
   <script>
     const e = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const container = document.getElementById('content');
+    const MAX_DRAFTS = 3;
+    let activeView = null;
 
     // Two entry paths:
     // 1) From submit-maths.html — sessionStorage proofready_maths_feedback + _task.
-    // 2) Direct URL ?task=<id> — fetch latest submission via /api/me?resource=task-drafts.
+    // 2) Direct URL ?task=<id>[&draft=N] — fetch the task's full draft history.
     (async () => {
       const fbRaw = sessionStorage.getItem('proofready_maths_feedback');
       const taskRaw = sessionStorage.getItem('proofready_maths_task');
-      const urlTaskId = new URLSearchParams(window.location.search).get('task');
+      const params = new URLSearchParams(window.location.search);
+      const urlTaskId = params.get('task');
+      const requestedDraftVersion = params.get('draft');
 
       // The URL param wins over a stored handoff for a different task — a
       // stale handoff must not shadow the task the student just clicked.
       let storedParsed = null;
+      let storedTask = {};
       if (fbRaw) {
         try { storedParsed = JSON.parse(fbRaw); } catch { storedParsed = null; }
       }
+      try { storedTask = taskRaw ? JSON.parse(taskRaw) : {}; } catch { storedTask = {}; }
       if (storedParsed && urlTaskId) {
-        let storedTask = {};
-        try { storedTask = taskRaw ? JSON.parse(taskRaw) : {}; } catch {}
         const storedTid = storedTask.task_id || storedParsed.meta?.task_id || null;
         if (storedTid !== urlTaskId) storedParsed = null;
       }
@@ -172,95 +202,286 @@
         } catch {}
       }
 
-      if (storedParsed) {
-        const parsed = storedParsed;
-        let task = {};
-        try { task = taskRaw ? JSON.parse(taskRaw) : {}; } catch {}
-        // Submit path → fresh feedback, never graded yet. If the task has
-        // since been graded (e.g. the student opens this from a stored
-        // sessionStorage long after submitting), pull the latest grade via
-        // the task-drafts resource so the marked tab + reveal show up.
-        let grade = null;
-        const tid = task.task_id || parsed.meta?.task_id;
-        // Consume the handoff: pin the task into the URL (so refresh
-        // self-loads) and clear the keys so they can't hijack a later visit —
-        // a lingering maths handoff used to bounce even essay feedback pages
-        // here via feedback.html's redirect check.
-        if (tid) {
-          try {
-            if (!urlTaskId) history.replaceState(null, '', 'feedback-maths.html?task=' + encodeURIComponent(tid));
-            sessionStorage.removeItem('proofready_maths_feedback');
-            sessionStorage.removeItem('proofready_maths_task');
-          } catch {}
-        }
-        if (tid) {
-          try {
-            const dr = await authFetch('/api/me?resource=task-drafts&task_id=' + encodeURIComponent(tid));
-            if (dr.ok) {
-              const dd = await dr.json();
-              const drafts = Array.isArray(dd.drafts) ? dd.drafts : [];
-              const graded = drafts.find(d => d.graded_at);
-              if (graded) grade = graded;
-            }
-          } catch {}
-          // If we have a graded reveal, re-fetch the task to pick up the
-          // newly-revealed marking_guideline.
-          if (grade) {
-            try {
-              const tr = await authFetch('/api/task?id=' + encodeURIComponent(tid));
-              if (tr.ok) {
-                const td = await tr.json();
-                if (td.task) Object.assign(task, td.task, { class: td.class || task.class });
-              }
-            } catch {}
-          }
-        }
-        if (parsed.feedback && parsed.feedback.kind === 'maths_multipart') {
-          renderMultipartFeedback(parsed.feedback, parsed.parts || task.parts || [], parsed.part_working || [], task, parsed.meta, grade);
-        } else {
-          render(parsed.feedback, parsed.working_lines || [], task, parsed.meta, grade);
-        }
+      const taskId = urlTaskId || storedTask.task_id || storedParsed?.meta?.task_id || null;
+      if (!taskId && !storedParsed) {
+        container.innerHTML = '<div class="empty-state"><h2>No feedback to show</h2><p>Submit a draft first.</p><a href="student.html">Go back</a></div>';
         return;
       }
-      if (urlTaskId) {
+
+      let task = { ...storedTask };
+      let drafts = [];
+      if (taskId) {
         try {
           const user = await requireAuth();
           if (!user) return;
           const [taskRes, draftsRes] = await Promise.all([
-            authFetch('/api/task?id=' + encodeURIComponent(urlTaskId)),
-            authFetch('/api/me?resource=task-drafts&task_id=' + encodeURIComponent(urlTaskId)),
+            authFetch('/api/task?id=' + encodeURIComponent(taskId)),
+            authFetch('/api/me?resource=task-drafts&task_id=' + encodeURIComponent(taskId)),
           ]);
           const tData = await taskRes.json().catch(() => ({}));
           const dData = await draftsRes.json().catch(() => ({}));
-          if (!tData.task) { container.innerHTML = '<div class="empty-state">Task not found.</div>'; return; }
-          const drafts = Array.isArray(dData.drafts) ? dData.drafts : [];
-          // Prefer a graded draft if any exist; otherwise show the latest.
-          const graded = drafts.find(d => d.graded_at) || null;
-          const latest = graded || drafts[drafts.length - 1];
-          const fkind = latest && latest.feedback && latest.feedback.kind;
-          if (!latest || !latest.feedback || (fkind !== 'maths' && fkind !== 'maths_multipart')) {
-            container.innerHTML = '<div class="empty-state">No maths feedback to show for this task yet.</div>';
+          if (tData.task) task = { ...task, ...tData.task, class: tData.class || task.class || null };
+          drafts = Array.isArray(dData.drafts) ? dData.drafts : [];
+          if (!tData.task && !storedParsed) {
+            container.innerHTML = '<div class="empty-state">Task not found.</div>';
             return;
           }
-          const task = { ...tData.task, class: tData.class || null };
-          const meta2 = { question: task.question, course: task.course, title: task.title, task_id: task.id, draftVersion: latest.draft_version };
-          if (fkind === 'maths_multipart') {
-            renderMultipartFeedback(latest.feedback, task.parts || [], latest.part_working || [], task, meta2, graded);
-          } else {
-            render(latest.feedback, latest.working_lines || [], task, meta2, graded);
-          }
         } catch (err) {
-          container.innerHTML = '<div class="empty-state">Could not load feedback. <br><small>' + e(err.message) + '</small></div>';
+          if (!storedParsed) {
+            container.innerHTML = '<div class="empty-state">Could not load feedback. <br><small>' + e(err.message) + '</small></div>';
+            return;
+          }
         }
+      }
+
+      // The server row should already exist, but retain the just-generated
+      // handoff as a resilient fallback if the history request failed.
+      if (storedParsed && mathsFeedbackKind(storedParsed.feedback)) {
+        const fallbackDraft = {
+          id: null,
+          feedback: storedParsed.feedback,
+          working_lines: storedParsed.working_lines || [],
+          part_working: storedParsed.part_working || [],
+          draft_version: storedParsed.meta?.draftVersion || 1,
+          question: storedParsed.meta?.question || null,
+          course: storedParsed.meta?.course || null,
+          input_mode: storedParsed.input_mode || 'structured',
+          student_attachments: [],
+          submitted_for_marking: false,
+          graded_at: null,
+        };
+        const alreadyLoaded = drafts.some(d =>
+          Number(d.draft_version) === Number(fallbackDraft.draft_version) && mathsFeedbackKind(d.feedback),
+        );
+        if (!alreadyLoaded) drafts.push(fallbackDraft);
+      }
+
+      if (taskId) {
+        try {
+          const suffix = requestedDraftVersion ? '&draft=' + encodeURIComponent(requestedDraftVersion) : '';
+          if (!urlTaskId) history.replaceState(null, '', 'feedback-maths.html?task=' + encodeURIComponent(taskId) + suffix);
+          sessionStorage.removeItem('proofready_maths_feedback');
+          sessionStorage.removeItem('proofready_maths_task');
+        } catch {}
+      }
+
+      const view = resolveMathsFeedbackView(drafts, requestedDraftVersion, taskId);
+      if (!view.selectedDraft) {
+        container.innerHTML = '<div class="empty-state">No maths feedback to show for this task yet.</div>';
         return;
       }
-      container.innerHTML = '<div class="empty-state"><h2>No feedback to show</h2><p>Submit a draft first.</p><a href="student.html">Go back</a></div>';
+      activeView = view;
+      activeView.task = task;
+
+      const selected = view.selectedDraft;
+      const meta = {
+        ...(storedParsed?.meta || {}),
+        // Stored submission question is the exact differentiated prompt the
+        // student answered. Only fall back to the base task prompt last.
+        question: selected.question || view.statusDraft?.question || storedParsed?.meta?.question || task.question || '',
+        course: selected.course || task.course || storedParsed?.meta?.course || null,
+        title: task.title || storedParsed?.meta?.title || null,
+        task_id: taskId || task.id || null,
+        draftVersion: selected.draft_version,
+      };
+      const kind = mathsFeedbackKind(selected.feedback);
+      const selectedIsFinal = !!selected.submitted_for_marking;
+      const selectedGrade = selectedMathsGrade(view);
+      const selectedParts = storedParsed?.parts || task.parts || [];
+      const hasFinalPartWorking = selectedIsFinal && Array.isArray(selected.part_working);
+      if (kind === 'maths_multipart' || hasFinalPartWorking) {
+        // A final row intentionally has feedback:null. Give the multipart
+        // renderer only the part identities it needs to display the exact final
+        // working; do not borrow AI comments from an earlier draft.
+        const finalPartIds = Array.isArray(selected.part_working)
+          ? selected.part_working.map(part => part?.part_id).filter(Boolean)
+          : [];
+        const displayFeedback = kind === 'maths_multipart'
+          ? selected.feedback
+          : {
+              kind: 'maths_multipart',
+              parts: (Array.isArray(selectedParts) && selectedParts.length
+                ? selectedParts.map(part => ({ part_id: part.id, label: part.label }))
+                : finalPartIds.map(partId => ({ part_id: partId, label: partId }))),
+            };
+        renderMultipartFeedback(
+          displayFeedback,
+          selectedParts,
+          selected.part_working || [],
+          task,
+          meta,
+          selectedGrade,
+          view,
+        );
+      } else {
+        render(selected.feedback || {}, selected.working_lines || [], task, meta, selectedGrade, view);
+      }
     })();
 
-    function render(fb, lines, task, meta, grade) {
+    function mathsFeedbackKind(feedback) {
+      if (!feedback || typeof feedback !== 'object') return null;
+      if (feedback.kind === 'maths_multipart' || Array.isArray(feedback.parts)) return 'maths_multipart';
+      if (
+        feedback.kind === 'maths' ||
+        Array.isArray(feedback.line_annotations) ||
+        Array.isArray(feedback.step_gaps)
+      ) return 'maths';
+      return null;
+    }
+
+    // Teacher marking belongs to one immutable final row. Never source it from
+    // a task-global "latest grade" while a different history row is selected.
+    function selectedMathsGrade(view) {
+      const selected = view?.selectedDraft;
+      return selected?.submitted_for_marking && selected?.graded_at ? selected : null;
+    }
+
+    function resolveMathsFeedbackView(drafts, requestedDraftVersion, taskId) {
+      const ordered = (Array.isArray(drafts) ? drafts : [])
+        .slice()
+        .sort((a, b) => Number(a?.draft_version || 0) - Number(b?.draft_version || 0));
+      const feedbackDrafts = ordered.filter(draft =>
+        !draft?.submitted_for_marking && mathsFeedbackKind(draft?.feedback),
+      );
+      const reverse = ordered.slice().reverse();
+      const gradedDraft = reverse.find(draft => draft?.graded_at) || null;
+      const submittedDraft = reverse.find(draft => draft?.submitted_for_marking) || null;
+      const requested = requestedDraftVersion == null ? null : Number(requestedDraftVersion);
+      const requestedDraft = Number.isFinite(requested)
+        ? ordered.find(draft => Number(draft.draft_version) === requested)
+        : null;
+      const statusDraft = gradedDraft || submittedDraft;
+      // A final/graded row intentionally has feedback:null. It is a first-class
+      // history entry: selecting it shows its own working and marking, while an
+      // AI draft shows only that draft's feedback.
+      const selectedDraft = requestedDraft || statusDraft || feedbackDrafts[feedbackDrafts.length - 1] || null;
+      return {
+        taskId,
+        drafts: ordered,
+        feedbackDrafts,
+        selectedDraft,
+        latestFeedbackDraft: feedbackDrafts[feedbackDrafts.length - 1] || null,
+        statusDraft,
+        gradedDraft,
+        submittedDraft,
+        isFinalSelection: !!selectedDraft?.submitted_for_marking,
+      };
+    }
+
+    function renderDraftNavigation(view) {
+      if (!view || !Array.isArray(view.drafts) || view.drafts.length === 0) return '';
+      const taskId = view.taskId || view.task?.id || '';
+      const selectedVersion = Number(view.selectedDraft?.draft_version || 0);
+      let html = '<nav class="draft-nav" aria-label="Submission history"><span class="draft-nav-label">Submission history</span>';
+      view.feedbackDrafts.forEach(draft => {
+        const version = Number(draft.draft_version || 0);
+        const href = 'feedback-maths.html?task=' + encodeURIComponent(taskId) + '&draft=' + encodeURIComponent(version);
+        html += '<a class="draft-link' + (version === selectedVersion ? ' is-current' : '') + '" href="' + e(href) + '"' +
+          (version === selectedVersion ? ' aria-current="page"' : '') + '>Draft ' + e(version) + '</a>';
+      });
+      if (view.statusDraft) {
+        const finalVersion = Number(view.statusDraft.draft_version || 0);
+        const finalHref = 'feedback-maths.html?task=' + encodeURIComponent(taskId) + '&draft=' + encodeURIComponent(finalVersion);
+        const finalLabel = view.statusDraft.graded_at ? 'Marked submission' : 'Final submission';
+        html += '<a class="draft-link' + (finalVersion === selectedVersion ? ' is-current' : '') + '" href="' + e(finalHref) + '"' +
+          (finalVersion === selectedVersion ? ' aria-current="page"' : '') + '>' + finalLabel + '</a>';
+      }
+      return html + '</nav>';
+    }
+
+    function renderWorkflowCard(view) {
+      if (!view) return '';
+      if (view.isFinalSelection && view.gradedDraft) return '';
+      if (view.isFinalSelection && view.submittedDraft) {
+        return '<div class="section workflow-card"><div class="workflow-title">Submitted for marking</div>' +
+          '<p class="workflow-copy">Your teacher has your final working. You can still use the draft tabs above to review each round of feedback.</p></div>';
+      }
+      if (!view.latestFeedbackDraft) return '';
+      // A locked task needs no revision controls on its historical AI drafts.
+      // Its final/marked row remains available as an explicit navigation entry.
+      if (view.gradedDraft || view.submittedDraft) return '';
+      const latestVersion = Number(view.latestFeedbackDraft.draft_version || 0);
+      const used = Math.max(view.drafts.length, latestVersion);
+      const canRevise = used < MAX_DRAFTS;
+      const nextDraft = Math.max(
+        used + 1,
+        latestVersion + 1,
+      );
+      let html = '<div class="section workflow-card">';
+      html += '<div class="workflow-title">' + (canRevise ? 'Put this feedback into practice' : 'Your feedback rounds are complete') + '</div>';
+      html += '<p class="workflow-copy">' + (canRevise
+        ? 'Revise your latest working to get Draft ' + nextDraft + ' feedback, or send your current working to your teacher when you are ready.'
+        : 'You have used all ' + MAX_DRAFTS + ' feedback drafts. Send your latest working to your teacher when you are ready.') + '</p>';
+      html += '<div class="workflow-actions">';
+      if (canRevise) {
+        const reviseHref = 'submit-maths.html?task=' + encodeURIComponent(view.taskId || view.task?.id || '');
+        html += '<a class="workflow-btn primary" href="' + e(reviseHref) + '">Revise and get Draft ' + nextDraft + ' feedback</a>';
+      }
+      html += '<button type="button" class="workflow-btn secondary" id="submitForMarkingBtn" onclick="submitLatestForMarking()">Submit current work for marking</button>';
+      html += '</div></div>';
+      return html;
+    }
+
+    async function submitLatestForMarking() {
+      const view = activeView;
+      const latest = view?.latestFeedbackDraft;
+      const taskId = view?.taskId || view?.task?.id;
+      if (!latest || !taskId || view.gradedDraft || view.submittedDraft) return;
+
+      const kind = mathsFeedbackKind(latest.feedback);
+      const body = {
+        task_id: taskId,
+        input_mode: latest.input_mode || 'structured',
+        student_attachments: Array.isArray(latest.student_attachments) ? latest.student_attachments : [],
+      };
+      if (kind === 'maths_multipart') {
+        const partWorking = Array.isArray(latest.part_working) ? latest.part_working : [];
+        const lineCount = partWorking.reduce((total, part) =>
+          total + (Array.isArray(part?.working_lines) ? part.working_lines.length : 0), 0);
+        if (lineCount === 0) {
+          alert('This older feedback record does not contain multipart working. Open the revision screen and submit your working from there.');
+          return;
+        }
+        body.part_working = partWorking;
+      } else {
+        const workingLines = Array.isArray(latest.working_lines) ? latest.working_lines : [];
+        if (workingLines.length === 0) {
+          alert('This older feedback record does not contain working lines. Open the revision screen and submit your working from there.');
+          return;
+        }
+        body.working_lines = workingLines;
+      }
+
+      if (!confirm('Submit your latest working to your teacher? This ends AI feedback for this task.')) return;
+      const button = document.getElementById('submitForMarkingBtn');
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'Submitting…';
+      }
+      try {
+        const response = await authFetch('/api/submit-for-marking', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || 'Could not submit your working for marking.');
+        window.location.href = 'feedback-maths.html?task=' + encodeURIComponent(taskId);
+      } catch (err) {
+        if (button) {
+          button.disabled = false;
+          button.textContent = 'Submit current work for marking';
+        }
+        alert(err.message);
+      }
+    }
+    window.submitLatestForMarking = submitLatestForMarking;
+
+    function render(fb, lines, task, meta, grade, view) {
+      fb = fb && typeof fb === 'object' ? fb : {};
       task = task || {};
       meta = meta || {};
       grade = grade || null;
+      const isFinalSubmission = !!view?.isFinalSelection;
       const title = task.title || meta.title || 'Maths feedback';
       const courseName = task.course || meta.course || null;
       const teacherName = task.teacher_name || (task.class && task.class.teacher_name) || null;
@@ -269,9 +490,11 @@
       let html = '<div class="header">';
       html += '<h1>' + e(title) + (teacherName ? ' <span class="task-teacher">— ' + e(teacherName) + '</span>' : '') + '</h1>';
       if (courseName && courseName !== title) html += '<div class="task-meta">' + e(courseName) + '</div>';
-      const question = task.question || meta.question || '';
+      const question = view?.selectedDraft?.question || meta.question || task.question || '';
       if (question) html += '<div class="task-question" id="taskQuestion">' + e(question) + '</div>';
       html += '</div>';
+      html += renderDraftNavigation(view);
+      html += renderWorkflowCard(view);
 
       // Marked-by-teacher hero — only when there's a grade.
       if (grade) {
@@ -292,6 +515,22 @@
           html += '<div class="guideline-block">' + e(task.marking_guideline) + '</div>';
           html += '</div>';
         }
+      }
+
+      const progress = fb.revision_progress || null;
+      if (progress && progress.is_revision) {
+        html += '<div class="section"><div class="section-title">Since your last draft</div>';
+        if (Array.isArray(progress.resolved) && progress.resolved.length) {
+          html += '<strong>Resolved</strong><ul class="summary-list">';
+          progress.resolved.forEach(s => { html += '<li>' + e(s) + '</li>'; });
+          html += '</ul>';
+        }
+        if (Array.isArray(progress.still_working) && progress.still_working.length) {
+          html += '<strong>Still working on</strong><ul class="summary-list">';
+          progress.still_working.forEach(s => { html += '<li>' + e(s) + '</li>'; });
+          html += '</ul>';
+        }
+        html += '</div>';
       }
 
       // What you've done well
@@ -320,9 +559,14 @@
         });
         html += '</ol></div>';
       }
+      if (fb.self_check && String(fb.self_check).trim()) {
+        html += '<div class="section self-check"><div class="section-title">How to check your revision</div>';
+        html += '<p class="summary-text">' + e(fb.self_check) + '</p></div>';
+      }
 
       // Working with inline per-line annotations + step-gap chips between lines.
-      html += '<div class="section working-block"><div class="section-title">Your working</div>';
+      html += '<div class="section working-block"><div class="section-title">' +
+        (isFinalSubmission ? 'Your final working' : 'Your working') + '</div>';
       const annotByLine = {};
       (Array.isArray(fb.line_annotations) ? fb.line_annotations : []).forEach(a => {
         if (a && typeof a.line_index === 'number') annotByLine[a.line_index] = a;
@@ -354,6 +598,7 @@
         html += '<div class="line-left">';
         html += '<div class="line-label">Line ' + (i + 1) + '</div>';
         html += '<div class="line-math" data-math="' + e(line.math || '') + '">' + renderLatex(line.math || '') + '</div>';
+        if (line.reasoning) html += '<div class="line-reasoning"><strong>Your explanation:</strong> ' + e(line.reasoning) + '</div>';
         html += '</div>';
         html += '<div class="line-right">';
         html += renderAnnotation(a);
@@ -366,7 +611,11 @@
       });
       html += '</div>';
 
-      html += '<div class="footer">This is formative feedback on a draft — not a final mark.</div>';
+      html += '<div class="footer">' + (isFinalSubmission
+        ? (grade
+            ? 'This is your teacher’s final mark and feedback. Your earlier feedback drafts are kept here for reference.'
+            : 'This is the final working you submitted for marking. Your earlier feedback drafts are kept here for reference.')
+        : 'This is formative feedback on a draft — not a final mark.') + '</div>';
 
       container.innerHTML = html;
 
@@ -391,8 +640,10 @@
     }
 
     // Per-part feedback view (kind === 'maths_multipart').
-    function renderMultipartFeedback(fb, parts, partWorking, task, meta, grade) {
+    function renderMultipartFeedback(fb, parts, partWorking, task, meta, grade, view) {
+      fb = fb && typeof fb === 'object' ? fb : {};
       task = task || {}; meta = meta || {}; grade = grade || null;
+      const isFinalSubmission = !!view?.isFinalSelection;
       const title = task.title || meta.title || 'Maths feedback';
       const courseName = task.course || meta.course || null;
       const teacherName = task.teacher_name || (task.class && task.class.teacher_name) || null;
@@ -404,9 +655,11 @@
       let html = '<div class="header">';
       html += '<h1>' + e(title) + (teacherName ? ' <span class="task-teacher">— ' + e(teacherName) + '</span>' : '') + '</h1>';
       if (courseName && courseName !== title) html += '<div class="task-meta">' + e(courseName) + '</div>';
-      const stem = task.question || meta.question || '';
+      const stem = view?.selectedDraft?.question || meta.question || task.question || '';
       if (stem) html += '<div class="task-question" id="taskQuestion">' + e(stem) + '</div>';
       html += '</div>';
+      html += renderDraftNavigation(view);
+      html += renderWorkflowCard(view);
 
       if (grade) {
         const total = grade.total_mark != null ? grade.total_mark : '—';
@@ -426,6 +679,22 @@
         html += '</div>';
         if (pm.text) html += '<div class="part-fb-text">' + e(pm.text) + '</div>';
 
+        const partProgress = pfb.revision_progress || null;
+        if (partProgress && partProgress.is_revision) {
+          html += '<div style="margin:12px 0"><div class="section-title">Since your last draft</div>';
+          if (Array.isArray(partProgress.resolved) && partProgress.resolved.length) {
+            html += '<strong>Resolved</strong><ul class="summary-list">';
+            partProgress.resolved.forEach(s => { html += '<li>' + e(s) + '</li>'; });
+            html += '</ul>';
+          }
+          if (Array.isArray(partProgress.still_working) && partProgress.still_working.length) {
+            html += '<strong>Still working on</strong><ul class="summary-list">';
+            partProgress.still_working.forEach(s => { html += '<li>' + e(s) + '</li>'; });
+            html += '</ul>';
+          }
+          html += '</div>';
+        }
+
         const well = Array.isArray(pfb.what_youve_done_well) ? pfb.what_youve_done_well : [];
         if (well.length) {
           html += '<div class="done-well"><div class="section-title">What you\'ve done well</div><ul class="summary-list">';
@@ -441,8 +710,12 @@
           impr.forEach((p, i) => { html += '<li><span class="improvement-num">' + (i + 1) + '</span><div>' + e(p) + '</div></li>'; });
           html += '</ol></div>';
         }
+        if (pfb.self_check && String(pfb.self_check).trim()) {
+          html += '<div class="self-check"><div class="section-title">How to check your revision</div><p class="summary-text">' + e(pfb.self_check) + '</p></div>';
+        }
 
-        html += '<div class="working-block" style="margin-top:12px"><div class="section-title">Your working</div>';
+        html += '<div class="working-block" style="margin-top:12px"><div class="section-title">' +
+          (isFinalSubmission ? 'Your final working' : 'Your working') + '</div>';
         html += renderPartWorkingHtml(pfb, working);
         html += '</div>';
 
@@ -452,7 +725,11 @@
         html += '</div>';
       });
 
-      html += '<div class="footer">This is formative feedback on a draft — not a final mark.</div>';
+      html += '<div class="footer">' + (isFinalSubmission
+        ? (grade
+            ? 'This is your teacher’s final mark and feedback. Your earlier feedback drafts are kept here for reference.'
+            : 'This is the final working you submitted for marking. Your earlier feedback drafts are kept here for reference.')
+        : 'This is formative feedback on a draft — not a final mark.') + '</div>';
       container.innerHTML = html;
 
       whenKatexReady(() => {
@@ -477,7 +754,9 @@
       (gapsAfter[-1] || []).forEach(g => { html += '<div class="step-gap"><span class="step-gap-icon">' + statusSvg('warn') + '</span><span>Before your first line: ' + e(g.comment) + '</span></div>'; });
       working.forEach((line, i) => {
         html += '<div class="line-row"><div class="line-left"><div class="line-label">Line ' + (i + 1) + '</div>';
-        html += '<div class="line-math" data-math="' + e(line.math || '') + '">' + renderLatex(line.math || '') + '</div></div>';
+        html += '<div class="line-math" data-math="' + e(line.math || '') + '">' + renderLatex(line.math || '') + '</div>';
+        if (line.reasoning) html += '<div class="line-reasoning"><strong>Your explanation:</strong> ' + e(line.reasoning) + '</div>';
+        html += '</div>';
         html += '<div class="line-right">' + renderAnnotation(annotByLine[i]) + '</div></div>';
         (gapsAfter[i] || []).forEach(g => { html += '<div class="step-gap"><span class="step-gap-icon">' + statusSvg('warn') + '</span><span>' + e(g.comment) + '</span></div>'; });
       });
@@ -545,7 +824,10 @@
         case 'justification_missing': return 'Justification missing';
         case 'verb_mismatch': return 'Verb mismatch';
         case 'precision_wrong': return 'Precision';
+        case 'premature_rounding': return 'Rounded too early';
         case 'unit_missing': return 'Units missing';
+        case 'context_missing': return 'Answer needs context';
+        case 'variable_confusion': return 'Variables mixed up';
         case 'domain_restriction_missing': return 'Domain missing';
         case 'transcription_error': return 'Transcription error';
         case 'reference_sheet_misuse': return 'Reference Sheet';

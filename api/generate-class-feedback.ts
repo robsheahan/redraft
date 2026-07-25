@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { getSupabase } from '../lib/auth.js';
+import { authoritativeRole, getSupabase } from '../lib/auth.js';
 import { checkAndLogRateLimit } from '../lib/rate-limit.js';
 import { captureError } from '../lib/sentry.js';
 import { callTool } from '../lib/anthropic-tool-call.js';
@@ -8,23 +8,14 @@ import { withHandler } from '../lib/with-handler.js';
 
 export default withHandler({ methods: ['POST'], label: 'generate-class-feedback' }, async (req, res, ctx) => {
   const user = ctx.user!;
+  if (authoritativeRole(user) !== 'teacher') {
+    return res.status(403).json({ error: 'Teacher access is required.' });
+  }
 
   const taskId = (req.body?.task_id as string || '').trim();
   if (!taskId) return res.status(400).json({ error: 'task_id is required.' });
 
-  // Rate limit / spend protection — same pattern as generate-feedback but
-  // tighter, since class-feedback fans out across every student in a class.
   const supabase = getSupabase();
-  const rateLimit = await checkAndLogRateLimit(supabase, user.id, {
-    endpoint: 'generate-class-feedback',
-    perUserPerHour: 5,
-    globalPerDay: 500,
-  });
-  if (!rateLimit.ok) {
-    if (rateLimit.retryAfterSeconds) res.setHeader('Retry-After', String(rateLimit.retryAfterSeconds));
-    return res.status(429).json({ error: rateLimit.reason || 'Rate limit exceeded. Please try again later.' });
-  }
-
   const { data: task, error: taskError } = await supabase
     .from('tasks')
     .select('*, classes(teacher_id)')
@@ -34,6 +25,18 @@ export default withHandler({ methods: ['POST'], label: 'generate-class-feedback'
   if (taskError || !task) return res.status(404).json({ error: 'Task not found' });
   const teacherId = (task.classes as any)?.teacher_id;
   if (teacherId !== user.id) return res.status(403).json({ error: 'Not authorised.' });
+
+  // Rate-limit only after role + ownership are established. Otherwise one
+  // teacher could consume the shared quota by posting arbitrary task ids.
+  const rateLimit = await checkAndLogRateLimit(supabase, user.id, {
+    endpoint: 'generate-class-feedback',
+    perUserPerHour: 5,
+    globalPerDay: 500,
+  });
+  if (!rateLimit.ok) {
+    if (rateLimit.retryAfterSeconds) res.setHeader('Retry-After', String(rateLimit.retryAfterSeconds));
+    return res.status(429).json({ error: rateLimit.reason || 'Rate limit exceeded. Please try again later.' });
+  }
 
   const { data: allSubmissions, error: subError } = await supabase
     .from('submissions')

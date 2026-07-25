@@ -8,6 +8,15 @@ import { familyForSubjectType } from '../data/skill-taxonomy.js';
 import { processExamAnswers, type ProcessedExam } from '../lib/exam-submission.js';
 import { serializeExamAnswers } from '../lib/exam-transcript.js';
 import type { ExamQuestion } from '../lib/exam-questions.js';
+import {
+  alignMathsPartWorking,
+  flattenMathsPartWorking,
+  flattenMathsWorkingLines,
+  sanitiseMathsPartWorking,
+  sanitiseMathsWorkingLines,
+  type MathsPartWorking,
+  type MathsWorkingLine,
+} from '../lib/maths-submission.js';
 
 const MAX_DRAFT_CHARS = 50_000;
 
@@ -18,6 +27,7 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
     task_id,
     draft,
     working_lines,
+    part_working,
     input_mode,
     answers,
     keystroke_count,
@@ -31,28 +41,42 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
 
   if (!task_id) return res.status(400).json({ error: 'task_id is required.' });
 
-  // Three submission shapes:
+  // Four submission shapes:
   //   - essay draft (text),
-  //   - maths working (ordered {math} lines), or
+  //   - single-question maths working (ordered {math} lines),
+  //   - multipart maths working (part_working[]), or
   //   - a multi-question exam (answers[], one per task question).
   // All serialise into draft_text so the rest of the pipeline (silent insights
   // pass, marking screen, CSV) stays shape-agnostic. The exam case is finished
   // after the task (its questions) is loaded below.
-  const isMathsSubmission = Array.isArray(working_lines);
+  const isSingleMathsSubmission = Array.isArray(working_lines);
+  const isMultipartMathsSubmission = Array.isArray(part_working);
+  if (isSingleMathsSubmission && isMultipartMathsSubmission) {
+    return res.status(400).json({ error: 'Submit either working_lines or part_working, not both.' });
+  }
+  const isMathsSubmission = isSingleMathsSubmission || isMultipartMathsSubmission;
   const isExamSubmission = !isMathsSubmission && Array.isArray(answers);
   let draftText = '';
-  let mathLines: Array<{ math: string }> | null = null;
+  let mathLines: MathsWorkingLine[] | null = null;
+  let mathPartWorking: MathsPartWorking[] | null = null;
   let processedExam: ProcessedExam | null = null;
-  if (isMathsSubmission) {
-    mathLines = (working_lines as any[])
-      .map((l) => ({ math: String(l?.math || '').trim() }))
-      .filter((l) => l.math);
+  if (isSingleMathsSubmission) {
+    mathLines = sanitiseMathsWorkingLines(working_lines);
     if (mathLines.length === 0) {
       return res.status(400).json({ error: 'Add at least one line of working before submitting.' });
     }
-    draftText = mathLines
-      .map((l, i) => `Line ${i + 1}: ${l.math}`)
-      .join('\n');
+    draftText = flattenMathsWorkingLines(mathLines);
+  } else if (isMultipartMathsSubmission) {
+    mathPartWorking = sanitiseMathsPartWorking(part_working);
+    const totalLines = mathPartWorking.reduce((total, part) => total + part.working_lines.length, 0);
+    if (totalLines === 0) {
+      return res.status(400).json({ error: 'Add some working before submitting.' });
+    }
+    if (totalLines > 120) {
+      return res.status(400).json({ error: 'That\'s a lot of working — please trim it down.' });
+    }
+    // Serialised once the authored parts are loaded, so stale/forged part ids
+    // cannot enter either draft_text or part_working.
   } else if (isExamSubmission) {
     // draftText + per-question marks are built after the task is loaded (we need
     // its questions to snapshot text/marks and auto-mark MC).
@@ -94,7 +118,7 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
 
   // Read task context for the submission row
   const { data: task } = await supabase
-    .from('tasks').select('id, question, questions, course, class_id, task_mode, subject_type, published_at, lesson_builder').eq('id', task_id as string).maybeSingle();
+    .from('tasks').select('id, question, questions, parts, course, class_id, task_mode, subject_type, published_at, lesson_builder').eq('id', task_id as string).maybeSingle();
   if (!task) return res.status(404).json({ error: 'Task not found.' });
   if (!task.published_at) {
     return res.status(400).json({ error: 'This task is a draft and not yet open for submissions.' });
@@ -116,6 +140,25 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
   }
   if (!isMathsTask && isMathsSubmission) {
     return res.status(400).json({ error: 'This is a written task — submit a text draft, not maths working lines.' });
+  }
+  const authoredParts = Array.isArray((task as any).parts)
+    ? (task as any).parts.filter((part: any) => part && typeof part.id === 'string' && part.id.trim())
+    : [];
+  if (isMathsTask && authoredParts.length > 0 && !isMultipartMathsSubmission) {
+    return res.status(400).json({ error: 'This maths task has multiple parts — submit part_working for each part.' });
+  }
+  if (isMathsTask && authoredParts.length === 0 && isMultipartMathsSubmission) {
+    return res.status(400).json({ error: 'This maths task does not accept multipart working.' });
+  }
+  if (isMultipartMathsSubmission) {
+    mathPartWorking = alignMathsPartWorking(mathPartWorking || [], authoredParts);
+    if (!mathPartWorking.some((part) => part.working_lines.length > 0)) {
+      return res.status(400).json({ error: 'This task was updated — please reload and re-enter your working.' });
+    }
+    draftText = flattenMathsPartWorking(mathPartWorking, authoredParts);
+    if (draftText.length > MAX_DRAFT_CHARS) {
+      return res.status(400).json({ error: 'Your submission is too long.' });
+    }
   }
 
   // Lesson Differentiator: a maths task with NO marking guideline may have given
@@ -228,9 +271,14 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
     // level column stays null for exams.
     over_time_cutoff_index: (!isExamSubmission && typeof over_time_cutoff_index === 'number' && Number.isInteger(over_time_cutoff_index) && over_time_cutoff_index >= 0)
       ? over_time_cutoff_index : null,
-    ...(isMathsSubmission ? {
+    ...(isSingleMathsSubmission ? {
       working_lines: mathLines,
-      input_mode: (input_mode === 'freeform' || input_mode === 'talkthrough') ? input_mode : 'structured',
+      input_mode: (input_mode === 'freeform' || input_mode === 'talkthrough' || input_mode === 'photo') ? input_mode : 'structured',
+    } : {}),
+    ...(isMultipartMathsSubmission ? {
+      working_lines: null,
+      part_working: mathPartWorking,
+      input_mode: 'structured',
     } : {}),
     ...(isExamSubmission ? {
       answers: processedExam!.answers,
@@ -241,7 +289,21 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
   // click on Submit). The lock check above catches the sequential case; the
   // unique index catches the race. Report it cleanly rather than 500.
   if (insertErr && (insertErr as any).code === '23505') {
-    return res.status(409).json({ error: 'You have already submitted this task for marking.' });
+    const { data: persistedWinner } = await supabase
+      .from('submissions')
+      .select('submitted_for_marking')
+      .eq('student_id', user.id)
+      .eq('task_id', task_id as string)
+      .eq('draft_version', nextVersion)
+      .limit(1)
+      .maybeSingle();
+    if (persistedWinner?.submitted_for_marking === true) {
+      return res.status(409).json({ error: 'You have already submitted this task for marking.' });
+    }
+    return res.status(409).json({
+      code: 'SUBMISSION_STATE_CHANGED',
+      error: 'Feedback was saved in another tab. Refresh before submitting the latest version for marking.',
+    });
   }
   if (insertErr) {
     captureError(insertErr, { stage: 'submit-for-marking-insert', task_id, user_id: user.id });

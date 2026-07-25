@@ -30,12 +30,11 @@ create table if not exists public.student_profile_synthesis (
 create index if not exists student_profile_synthesis_generated_idx
   on public.student_profile_synthesis (generated_at);
 
--- RLS: students can read their own profile via authenticated client.
--- Teachers read via the API (service-role); access is enforced in lib/schools.ts
--- by requiring the student to be in one of the caller's in-scope classes.
+-- Server-only. The profile can include marked/quick-task signals whose AI pass
+-- is deliberately silent for students. Staff read it through the scoped API;
+-- no browser database role may read the base table directly.
 alter table public.student_profile_synthesis enable row level security;
 
 drop policy if exists "student reads own profile" on public.student_profile_synthesis;
-create policy "student reads own profile"
-  on public.student_profile_synthesis for select
-  using (auth.uid() = student_id);
+revoke all privileges on table public.student_profile_synthesis from anon, authenticated;
+grant select, insert, update, delete on table public.student_profile_synthesis to service_role;

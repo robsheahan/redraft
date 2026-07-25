@@ -4,9 +4,10 @@
  * Returns the longitudinal academic profile for one student.
  *
  * Access:
- *   - The caller must be the student themselves, OR
  *   - The caller must be a teacher/leader/admin whose insights scope includes
  *     the student (resolveInsightsAccess + getInScopeStudentIds).
+ *   - Students never receive this synthesis: marked/quick-task signals are
+ *     deliberately silent and feed staff analytics only.
  *
  * Caching:
  *   - Reads student_profile_synthesis. If present, returns it.
@@ -19,7 +20,7 @@
  */
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getSupabase } from '../lib/auth.js';
+import { authoritativeRole, getSupabase } from '../lib/auth.js';
 import {
   resolveInsightsAccess,
   getInScopeStudentIds,
@@ -30,32 +31,41 @@ import { checkAndLogRateLimit } from '../lib/rate-limit.js';
 import { readCachedProfile, regenerateProfile, countStudentSubmissions, profileNeedsRegen } from '../lib/student-profile.js';
 import { captureError } from '../lib/sentry.js';
 
+/** Pure authorization seam kept exported for a runtime regression test. */
+export function studentProfileCallerAllowed(
+  user: { app_metadata?: Record<string, unknown> | null },
+  globalAdmin: boolean,
+): boolean {
+  return globalAdmin || authoritativeRole(user) === 'teacher';
+}
+
 export default withHandler({ methods: ['GET'], label: 'student-profile' }, async (req, res, ctx) => {
   const user = ctx.user!;
+  const globalAdmin = isGlobalAdmin(user);
+  if (!studentProfileCallerAllowed(user, globalAdmin)) {
+    return res.status(403).json({ error: 'Not authorised' });
+  }
 
   const studentId = String(req.query.student_id || '').trim();
   if (!studentId) return res.status(400).json({ error: 'student_id is required' });
 
   const supabase = getSupabase();
 
-  // Access check: caller is the student themselves, or has scope over them.
-  let allowed = user.id === studentId;
-  if (!allowed) {
-    const overrideId = (req.query.school_id as string) || null;
-    const access = await resolveInsightsAccess(supabase, user, {
-      overrideSchoolId: overrideId,
-      isGlobalAdmin: isGlobalAdmin(user),
-    });
-    if (!access) return res.status(403).json({ error: 'Not authorised' });
-    const inScope = await getInScopeStudentIds(
-      supabase,
-      access.callerRole,
-      user.id,
-      access.schoolId,
-      access.restrictedFaculties,
-    );
-    allowed = inScope.includes(studentId);
-  }
+  // Staff still need row-level scope over the requested student.
+  const overrideId = (req.query.school_id as string) || null;
+  const access = await resolveInsightsAccess(supabase, user, {
+    overrideSchoolId: overrideId,
+    isGlobalAdmin: globalAdmin,
+  });
+  if (!access) return res.status(403).json({ error: 'Not authorised' });
+  const inScope = await getInScopeStudentIds(
+    supabase,
+    access.callerRole,
+    user.id,
+    access.schoolId,
+    access.restrictedFaculties,
+  );
+  const allowed = inScope.includes(studentId);
   if (!allowed) return res.status(403).json({ error: 'Not authorised' });
 
   // Try cache first. A cached profile is served unless there are new

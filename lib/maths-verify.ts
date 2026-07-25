@@ -135,7 +135,13 @@ function tokenize(s: string): Token[] | null {
   return out;
 }
 
-const PREC: Record<string, number> = { '+': 2, '-': 2, '*': 3, '/': 3, '^': 4, 'u-': 5 };
+// Unary minus and exponentiation deliberately share precedence and are both
+// right-associative. This gives the conventional mathematical interpretation:
+//   -x^2   === -(x^2)
+//   2^-x   === 2^(-x)
+// Giving unary minus higher precedence incorrectly parses -x^2 as (-x)^2 and
+// can make the verifier tell a student that correct working is wrong.
+const PREC: Record<string, number> = { '+': 2, '-': 2, '*': 3, '/': 3, '^': 4, 'u-': 4 };
 const RIGHT_ASSOC = new Set(['^', 'u-']);
 
 /** Shunting-yard → RPN. Handles unary minus. Returns null on malformed input. */

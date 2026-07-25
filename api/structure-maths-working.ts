@@ -71,7 +71,7 @@ export default withHandler({ methods: ['POST'], label: 'structure-maths-working'
     const client = process.env.ANTHROPIC_API_KEY
       ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 0 })
       : undefined;
-    const result = await callTool<{ lines: Array<{ math: string }> }>({
+    const result = await callTool<{ lines: Array<{ math: string; reasoning?: string }> }>({
       client,
       model: 'claude-haiku-4-5-20251001',
       max_tokens: 2000,
@@ -88,8 +88,9 @@ export default withHandler({ methods: ['POST'], label: 'structure-maths-working'
     const lines = (result.value.lines || [])
       .map(l => ({
         math: typeof l?.math === 'string' ? l.math.trim() : '',
+        reasoning: typeof l?.reasoning === 'string' ? l.reasoning.trim() : '',
       }))
-      .filter(l => l.math);
+      .filter(l => l.math || l.reasoning);
 
     return res.status(200).json({ working_lines: lines });
   } catch (err: any) {

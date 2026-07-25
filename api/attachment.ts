@@ -98,7 +98,7 @@ async function signDownload(req: VercelRequest, res: VercelResponse, user: any) 
     // Task material: caller must own the task or be enrolled in its class, and
     // the path must actually belong to this task.
     const { data: task } = await supabase
-      .from('tasks').select('id, teacher_id, class_id, teacher_attachments').eq('id', taskId).maybeSingle();
+      .from('tasks').select('id, teacher_id, class_id, teacher_attachments, published_at').eq('id', taskId).maybeSingle();
     if (!task) return res.status(404).json({ error: 'Task not found.' });
     if (!attachmentListHas(task.teacher_attachments, path)) return res.status(403).json({ error: 'Forbidden' });
     // The attachment list was written verbatim from the client, so membership in
@@ -106,12 +106,14 @@ async function signDownload(req: VercelRequest, res: VercelResponse, user: any) 
     // task teacher's own upload folder (paths are minted as tasks/<userId>/…).
     if (!path.startsWith(`tasks/${task.teacher_id}/`)) return res.status(403).json({ error: 'Forbidden' });
 
-    let allowed = task.teacher_id === user.id;
+    const isTeacherOwner = authoritativeRole(user) === 'teacher' && task.teacher_id === user.id;
+    let allowed = isTeacherOwner;
     if (!allowed) {
       const { data: m } = await supabase
         .from('class_members').select('student_id')
         .eq('class_id', task.class_id).eq('student_id', user.id).maybeSingle();
-      allowed = !!m;
+      // Members may receive task materials only once the task is published.
+      allowed = !!m && !!task.published_at;
     }
     if (!allowed) return res.status(403).json({ error: 'Forbidden' });
   } else if (submissionId) {
@@ -131,7 +133,7 @@ async function signDownload(req: VercelRequest, res: VercelResponse, user: any) 
     if (!allowed && sub.task_id) {
       const { data: task } = await supabase
         .from('tasks').select('teacher_id').eq('id', sub.task_id).maybeSingle();
-      allowed = !!task && task.teacher_id === user.id;
+      allowed = authoritativeRole(user) === 'teacher' && !!task && task.teacher_id === user.id;
     }
     if (!allowed) return res.status(403).json({ error: 'Forbidden' });
   } else {

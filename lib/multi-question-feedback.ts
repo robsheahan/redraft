@@ -9,10 +9,8 @@
  *   - 3–4 marks: a developed pass with concrete, causal revision guidance.
  *   - 5–7 marks: a substantial one-pass review covering the task verb and
  *     supplied criteria without the cost/noise of full inline annotation.
- *   - EXTENDED      (marks ≥ threshold): the full Sonnet three-pass — holistic
- *     + criterion-by-criterion (only if the question carries criteria) + inline
- *     annotations anchored to that answer. Identical to the single-question
- *     feedback flow, scoped to one question.
+ *   - EXTENDED      (marks ≥ threshold): one validated diagnostic plan covering
+ *     supplied criteria, plus inline annotations linked back to that same plan.
  *
  * Every per-question result also carries a `skill_assessment` (system-only).
  * The endpoint aggregates these PER DIMENSION into one assessment per
@@ -23,16 +21,21 @@
  */
 
 import type Anthropic from '@anthropic-ai/sdk';
-import { callTool } from './anthropic-tool-call.js';
-import { HOLISTIC_FEEDBACK_TOOL, CRITERIA_CHECK_TOOL, SHORT_ANSWER_FEEDBACK_TOOL } from './feedback-tools.js';
-import { buildUserPrompt, buildCriteriaCheckPrompt } from '../prompts/feedback-system.js';
+import { buildUserPrompt } from '../prompts/feedback-system.js';
 import { buildShortAnswerSystem, buildShortAnswerUser } from '../prompts/multi-question-feedback-system.js';
-import { generateInlineSuggestions } from './generate-inline-suggestions.js';
+import {
+  acceptedInlineAnnotations,
+  generateInlineSuggestions,
+  inlinePlanTextsFromFeedback,
+  inlineStrengthPlanTextsFromFeedback,
+} from './generate-inline-suggestions.js';
 import { looksLikeBandRubric, stripBandLabels } from './rubric-detect.js';
-import { wrapUntrusted } from './prompt-safety.js';
 import { extractTaskVerbs } from './task-verbs.js';
 import { SKILL_LEVELS, LEVEL_VALUE } from '../data/skill-taxonomy.js';
 import type { FeedbackQuestion } from './feedback-questions.js';
+import { buildWrittenTaskDescription } from './feedback-context.js';
+import { generateGoldShortFeedback, generateGoldWrittenFeedback } from './feedback-quality.js';
+import { addStableCriterionIds } from './feedback-criteria.js';
 
 const SONNET = 'claude-sonnet-5';
 
@@ -56,8 +59,8 @@ export interface QuestionFeedback {
   question_id: string;
   marks: number;
   depth: 'short' | 'extended';
-  /** false when generation failed for this question (the rest of the
-   *  submission still saves; the student can resubmit to retry). */
+  /** false when generation failed for this question. Any attempted failure
+   *  blocks persistence for the whole submission. */
   ok: boolean;
   what_youve_done_well: { summary: string[]; detail?: string[] };
   improvements: { summary: string[]; detail?: string[] };
@@ -65,6 +68,12 @@ export interface QuestionFeedback {
   task_verb_check?: { summary: string; detail?: string };
   what_a_strong_response_includes?: { summary: string[] };
   self_check?: string;
+  overall?: { summary: string; detail?: string };
+  anchored_strengths?: any[];
+  revision_actions?: any[];
+  task_alignment?: any;
+  criteria_alignment?: any[];
+  generation?: any;
   criteria_feedback?: Array<{ criterion: string; strengths: string; improvements: string }> | null;
   inline_suggestions?: any[];
   is_band_rubric?: boolean;
@@ -80,14 +89,19 @@ export interface GenerateQuestionFeedbackOpts {
   discipline: string | null;
   yearLevel: number | null;
   outcomes: string[];
+  /** Optional instructions/stem shared by every question in the assessment. */
+  sharedInstructions?: string | null;
+  unavailableAttachmentCount?: number;
   teacherNotes: string | null;
   taskType: string | null;
+  priorDrafts?: Array<{ draft_text: string; feedback: any; draft_version: number }>;
+  draftVersion?: number;
   /** buildSystemPrompt(...) — built once and shared across questions (the
    *  ephemeral cache_control block makes a class burst pay one cache write). */
   holisticSystem: string;
   /** Shared skill-profile read for this student/discipline (graduated prompts). */
   readiness: any[];
-  /** Logs a per-question failure without failing the submission. */
+  /** Logs a per-question generation failure for endpoint diagnostics. */
   onError?: (err: unknown, stage: string) => void;
 }
 
@@ -107,13 +121,37 @@ function emptyResult(question: FeedbackQuestion, depth: 'short' | 'extended', ok
 
 /**
  * Generate feedback for ONE question. Never throws — on failure it returns a
- * result with `ok: false` and empty feedback, so one bad question can't sink the
- * whole submission. The endpoint decides what to do if every question failed.
+ * result with `ok: false` and empty feedback. The endpoint rejects the complete
+ * request when any attempted question fails, before persistence.
  */
 export async function generateQuestionFeedback(opts: GenerateQuestionFeedbackOpts): Promise<QuestionFeedback> {
   const { client, question, answerText } = opts;
   const depth: 'short' | 'extended' = question.marks >= EXTENDED_RESPONSE_MIN_MARKS ? 'extended' : 'short';
   const log = opts.onError || (() => {});
+  const taskDescription = buildWrittenTaskDescription({
+    course: opts.course,
+    sharedInstructions: opts.sharedInstructions,
+    question: question.text,
+    totalMarks: question.marks,
+    taskType: opts.taskType,
+    unavailableAttachmentNames: Array.from(
+      { length: Math.max(0, opts.unavailableAttachmentCount || 0) },
+      (_, index) => `Attachment ${index + 1}`,
+    ),
+  });
+  const rawCriteria = question.criteria_text && question.criteria_text.trim()
+    ? question.criteria_text
+    : null;
+  const isBandRubric = looksLikeBandRubric(rawCriteria);
+  const criteriaCandidate = rawCriteria && isBandRubric
+    ? stripBandLabels(rawCriteria)
+    : rawCriteria;
+  const stableCriteria = addStableCriterionIds(
+    criteriaCandidate,
+    isBandRubric ? 'band' : 'criterion',
+  );
+  const criteriaForModel = stableCriteria?.text || null;
+  const hasCriteria = !!(criteriaForModel && criteriaForModel.trim());
 
   // A blank answer gets an empty (ok) result — no LLM call, mirrors the maths
   // multi-part blank-part behaviour.
@@ -126,81 +164,85 @@ export async function generateQuestionFeedback(opts: GenerateQuestionFeedbackOpt
     // skill_assessment). Haiku proved unreliable here — even with the small tool
     // it intermittently dropped required student fields (improvements /
     // top_priority), so every short question paid a failed Haiku call + a Sonnet
-    // retry. Sonnet fills it reliably; one small call is still ~10× cheaper than
-    // the extended three-pass, so the marks-scaling still pays. Short-answer
+    // retry. Sonnet fills it reliably; one small call is still much cheaper than
+    // the extended plan plus inline pass, so the marks-scaling still pays. Short-answer
     // questions don't feed the skill database (thin signal) → skill_assessment [].
     let v: any;
+    let qualityAttempts = 0;
+    let providerMeta: { provider: string; model: string; fallback_from?: string } | null = null;
     try {
-      const r = await callTool<{
-        what_youve_done_well?: { summary?: string[] };
-        task_verb_check?: { summary?: string };
-        improvements?: { summary?: string[]; detail?: string[] };
-        top_priority?: string;
-      }>({
+      const generated = await generateGoldShortFeedback({
         client,
-        model: SONNET,
-        max_tokens: shortAnswerMaxTokens(question.marks),
         system: buildShortAnswerSystem(opts.course || undefined, opts.yearLevel || undefined, question.marks),
         user: buildShortAnswerUser({
-          question: question.text,
-          marks: question.marks,
-          criteriaText: question.criteria_text,
+          taskDescription,
+          criteriaText: criteriaForModel,
+          teacherNotes: opts.teacherNotes,
+          outcomes: opts.outcomes,
+          priorDrafts: opts.priorDrafts,
+          draftVersion: opts.draftVersion,
           answer: answerText,
         }),
-        tool: SHORT_ANSWER_FEEDBACK_TOOL,
         label: 'multi:short',
+        draft: answerText,
+        hiddenText: opts.teacherNotes,
+        taskSource: taskDescription,
+        criteriaSource: criteriaForModel,
+        expectedCriterionIds: stableCriteria?.ids || [],
+        criteriaExpected: hasCriteria,
+        maxActions: question.marks <= 2 ? 1 : question.marks <= 4 ? 2 : 3,
+        maxTokens: shortAnswerMaxTokens(question.marks),
+        maxAuthoredWords: (
+          question.marks <= 2 ? 260 : question.marks <= 4 ? 420 : 560
+        ) + Math.max(0, (stableCriteria?.ids.length || 0) - 2) * 25,
+        isRevision: !!(opts.priorDrafts && opts.priorDrafts.length),
         allowFallback: true,
-        requiredKeys: ['what_youve_done_well', 'improvements', 'top_priority'],
       });
-      v = r.value || {};
+      v = generated.value || {};
+      qualityAttempts = generated.qualityAttempts;
+      providerMeta = {
+        provider: generated.providerResult.provider,
+        model: generated.providerResult.model,
+        ...(generated.providerResult.fallback_from
+          ? { fallback_from: generated.providerResult.fallback_from }
+          : {}),
+      };
     } catch (err) {
       log(err, 'multi-short');
       return emptyResult(question, depth, false);
     }
     return {
+      ...v,
       question_id: question.id,
       marks: question.marks,
       depth,
       ok: true,
       what_youve_done_well: { summary: v.what_youve_done_well?.summary || [] },
       improvements: { summary: v.improvements?.summary || [], detail: v.improvements?.detail || [] },
-      top_priority: { summary: typeof v.top_priority === 'string' ? v.top_priority : '' },
-      task_verb_check: v.task_verb_check?.summary ? { summary: v.task_verb_check.summary } : undefined,
+      top_priority: v.top_priority || { summary: '' },
+      task_verb_check: v.task_verb_check,
+      self_check: v.self_check,
+      is_band_rubric: isBandRubric,
+      generation: {
+        feedback_version: 2,
+        prompt_version: 'writing-short-gold-v2-2026-07-25',
+        quality_attempts: qualityAttempts,
+        quality_gate_passed: true,
+        provider: providerMeta?.provider || null,
+        model: providerMeta?.model || null,
+        fallback_from: providerMeta?.fallback_from || null,
+      },
       skill_assessment: [],
     };
   }
 
-  // ---- Extended-response path: the full Sonnet three-pass, scoped to one Q ----
+  // ---- Extended-response path: one diagnostic plan + linked inline notes ----
   const taskVerbs = extractTaskVerbs(question.text);
-  const taskDescription = opts.course
-    ? `${opts.course}\n\nQuestion:\n${question.text}`
-    : `Question:\n${question.text}`;
 
-  const rawCriteria = question.criteria_text && question.criteria_text.trim() ? question.criteria_text : null;
-  const isBandRubric = looksLikeBandRubric(rawCriteria);
-  const criteriaForModel = rawCriteria && isBandRubric ? stripBandLabels(rawCriteria) : rawCriteria;
-  const hasCriteria = !!(criteriaForModel && criteriaForModel.trim());
-
-  const criteriaCheckUser = `ASSESSMENT TASK:
-${taskDescription}
-
-MARKING CRITERIA:
-${criteriaForModel || 'No specific criteria provided — assess against general HSC standards'}
-
----
-
-STUDENT'S DRAFT RESPONSE:
-${wrapUntrusted('student_draft', answerText)}
-
----
-
-Assess this draft against each marking criterion above. Address every criterion individually.`;
-
-  const [pass1, pass2, inline] = await Promise.allSettled([
-    callTool<Record<string, any>>({
+  let generated;
+  try {
+    generated = await generateGoldWrittenFeedback({
       client,
-      model: SONNET,
-      max_tokens: 5000,
       system: opts.holisticSystem,
       user: buildUserPrompt({
         taskDescription,
@@ -212,59 +254,51 @@ Assess this draft against each marking criterion above. Address every criterion 
         studentText: answerText,
         teacherNotes: opts.teacherNotes || undefined,
         taskType: opts.taskType || undefined,
+        priorDrafts: opts.priorDrafts && opts.priorDrafts.length ? opts.priorDrafts : undefined,
+        draftVersion: opts.draftVersion,
         readiness: opts.readiness,
         untrusted: false,
       }),
-      tool: HOLISTIC_FEEDBACK_TOOL,
-      cacheSystem: true,
       label: 'multi:holistic',
+      draft: answerText,
+      hiddenText: opts.teacherNotes,
+      criteriaExpected: hasCriteria,
+      taskSource: taskDescription,
+      criteriaSource: criteriaForModel,
+      expectedCriterionIds: stableCriteria?.ids || [],
+      isRevision: !!(opts.priorDrafts && opts.priorDrafts.length),
       allowFallback: true,
-      requiredKeys: ['what_youve_done_well', 'improvements', 'top_priority'],
-    }),
-    hasCriteria
-      ? callTool<{ criteria_feedback: any }>({
-          client,
-          model: SONNET,
-          max_tokens: 2000,
-          system: buildCriteriaCheckPrompt(opts.course || undefined, isBandRubric),
-          user: criteriaCheckUser,
-          tool: CRITERIA_CHECK_TOOL,
-          cacheSystem: true,
-          label: 'multi:criteria',
-          requiredKeys: ['criteria_feedback'],
-        })
-      : Promise.resolve(null),
-    generateInlineSuggestions(client, {
+    });
+  } catch (err) {
+    log(err, 'multi-holistic-quality');
+    return emptyResult(question, depth, false);
+  }
+
+  const h = generated.value;
+  const inline = await generateInlineSuggestions(client, {
       taskDescription,
       taskVerbs: taskVerbs.length ? taskVerbs : undefined,
       studentText: answerText,
-      holisticImprovements: [],
+      holisticImprovements: inlinePlanTextsFromFeedback(h),
+      strengthEvidenceQuotes: Array.isArray(h.anchored_strengths)
+        ? h.anchored_strengths
+            .map((item: any) => typeof item?.evidence_quote === 'string' ? item.evidence_quote : '')
+            .filter(Boolean)
+        : [],
+      strengthPlanTexts: inlineStrengthPlanTextsFromFeedback(h),
       courseName: opts.course || undefined,
       discipline: opts.discipline || undefined,
-    }),
-  ]);
-
-  // Pass 1 is load-bearing for this question — if it failed, this question has
-  // no feedback. Soft-fail (ok:false) rather than throw; the rest save.
-  if (pass1.status !== 'fulfilled') {
-    log(pass1.reason, 'multi-holistic');
+      yearLevel: opts.yearLevel,
+    });
+  const inlineSuggestions = acceptedInlineAnnotations(inline);
+  if (inlineSuggestions === null) {
+    log(new Error(inline.error || 'Inline feedback failed'), 'multi-inline');
     return emptyResult(question, depth, false);
   }
-  const h = pass1.value.value;
-
-  let criteriaFeedback: any = null;
-  if (pass2.status === 'fulfilled' && pass2.value) {
-    criteriaFeedback = pass2.value.value?.criteria_feedback || null;
-  } else if (pass2.status === 'rejected') {
-    log(pass2.reason, 'multi-criteria');
-  }
-
-  let inlineSuggestions: any[] = [];
-  if (inline.status === 'fulfilled') inlineSuggestions = inline.value.annotations || [];
-  else log(inline.reason, 'multi-inline');
 
   const { skill_assessment, ...holistic } = h;
   return {
+    ...holistic,
     question_id: question.id,
     marks: question.marks,
     depth,
@@ -275,9 +309,19 @@ Assess this draft against each marking criterion above. Address every criterion 
     task_verb_check: holistic.task_verb_check,
     what_a_strong_response_includes: holistic.what_a_strong_response_includes,
     self_check: holistic.self_check,
-    criteria_feedback: criteriaFeedback,
+    overall: holistic.overall,
+    criteria_feedback: holistic.criteria_feedback || null,
     inline_suggestions: inlineSuggestions,
     is_band_rubric: isBandRubric,
+    generation: {
+      feedback_version: 2,
+      prompt_version: 'writing-gold-v2-2026-07-25',
+      quality_attempts: generated.qualityAttempts,
+      quality_gate_passed: true,
+      provider: generated.providerResult.provider,
+      model: generated.providerResult.model,
+      fallback_from: generated.providerResult.fallback_from || null,
+    },
     skill_assessment: Array.isArray(skill_assessment) ? skill_assessment : [],
   };
 }

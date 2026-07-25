@@ -22,6 +22,9 @@ t('(x+1)(x-1)', 'x^2-1', 'equivalent');
 t('\\frac{x^2-1}{x-1}', 'x+1', 'equivalent');
 t('3x \\cdot 2', '6x', 'equivalent');
 t('-(x-5)', '5-x', 'equivalent');
+t('-x^2', '-(x^2)', 'equivalent');
+t('(-x)^2', 'x^2', 'equivalent');
+t('2^-x', '1/(2^x)', 'equivalent');
 t('x^{2}+2xy+y^{2}', '(x+y)^2', 'equivalent');
 t('6(1)+2', '8', 'equivalent');
 // Not equivalent
@@ -30,6 +33,7 @@ t('6x+2', '6x', 'not_equivalent');
 t('2(x-3)', '2x-3', 'not_equivalent');
 t('\\frac{x+4}{2}', 'x+2', 'not_equivalent');
 t('x^2', '2x', 'not_equivalent');
+t('-x^2', '(-x)^2', 'not_equivalent');
 // Unknown (safety — must refuse to guess)
 t('\\sin x', '\\sin x', 'unknown');
 t('\\sqrt{x}', 'x^{1/2}', 'unknown');

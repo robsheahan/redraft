@@ -520,6 +520,10 @@
     .exam-opt { display: flex; align-items: center; gap: 8px; }
     .exam-opt-correct { width: 18px; height: 18px; cursor: pointer; flex-shrink: 0; }
     .exam-opt-text { flex: 1; padding: 8px 10px; border: 1px solid #e8e0d4; border-radius: 6px; font-size: 14px; font-family: inherit; }
+    .exam-opt-fields { flex: 1; display: flex; flex-direction: column; gap: 5px; }
+    .exam-opt-fields .exam-opt-text { width: 100%; }
+    .exam-opt-feedback { width: 100%; padding: 7px 9px; border: 1px solid #e8e0d4; border-radius: 6px; font-size: 12.5px; font-family: inherit; color: #4b5563; background: #fffdf9; }
+    .exam-opt-feedback:focus { outline: none; border-color: #ed7615; box-shadow: 0 0 0 2px rgba(237,118,21,0.1); }
     .exam-opt-remove {
       border: 1px solid #e8e0d4; background: #fff; border-radius: 6px; width: 28px; height: 28px;
       cursor: pointer; color: #6b7280; font-size: 14px; flex-shrink: 0;
@@ -614,6 +618,7 @@
           <!-- Task-level file attachments live here so they're available in every
                format, including the instructions-only quick + maths tasks. -->
           <div id="taskAttachmentsMount" style="margin-top:8px"></div>
+          <div class="hint">Students can open attached files. For source-specific AI feedback, also paste the relevant source text or data into the task instructions; attachment contents are not analysed yet.</div>
         </div>
         <!-- Maths take-home only: single vs multi-part (a)(b)(c). -->
         <div class="form-group" id="mathsFormatGroup" style="display:none">
@@ -636,6 +641,28 @@
             <button type="button" class="task-type-btn is-selected" data-eformat="single" onclick="selectEssayFormat('single')">Single question</button>
             <button type="button" class="task-type-btn" data-eformat="multiple" onclick="selectEssayFormat('multiple')">Multiple questions</button>
           </div>
+        </div>
+        <div class="form-group" id="responseFormatGroup" style="display:none">
+          <label for="responseFormatSelect">Expected response format</label>
+          <div class="hint">This stops the feedback engine applying essay rules to a report, source response or creative task.</div>
+          <select id="responseFormatSelect">
+            <option value="">Choose the closest format…</option>
+            <option value="Short written response">Short written response</option>
+            <option value="Extended written response">Extended written response</option>
+            <option value="Analytical essay">Analytical essay</option>
+            <option value="Comparative response">Comparative response</option>
+            <option value="Source or stimulus analysis">Source or stimulus analysis</option>
+            <option value="Report or proposal">Report or proposal</option>
+            <option value="Practical or scientific report">Practical or scientific report</option>
+            <option value="Case-study response">Case-study response</option>
+            <option value="Imaginative or discursive composition">Imaginative or discursive composition</option>
+            <option value="Reflection or rationale">Reflection or rationale</option>
+            <option value="Audience-specific composition">Speech, article, letter or other audience-specific composition</option>
+            <option value="Design or project evaluation">Design or project evaluation</option>
+            <option value="Language composition">Language composition</option>
+            <option value="VET evidence response">VET evidence response</option>
+            <option value="Mixed written responses">Mixed written responses</option>
+          </select>
         </div>
         <!-- Multi-question exam editor (in-class exam only). Replaces the single
              Task question field. One question → saved as a single-question task
@@ -1013,16 +1040,23 @@
       if (totalEl) totalEl.textContent = String(total);
     }
 
-    function addExamOption(optList, qid, prefillText) {
+    function addExamOption(optList, qid, prefillText, includeFeedback, prefillFeedback) {
       const opt = document.createElement('div');
       opt.className = 'exam-opt';
       opt.dataset.oid = makeQuestionId();
+      const fields = includeFeedback
+        ? '<div class="exam-opt-fields">' +
+            '<input type="text" class="exam-opt-text" placeholder="Answer option">' +
+            '<input type="text" class="exam-opt-feedback" placeholder="Student feedback: explain why this choice is or is not correct">' +
+          '</div>'
+        : '<input type="text" class="exam-opt-text" placeholder="Answer option">';
       opt.innerHTML =
         '<input type="radio" name="correct_' + qid + '" class="exam-opt-correct" title="Mark as the correct answer">' +
-        '<input type="text" class="exam-opt-text" placeholder="Answer option">' +
+        fields +
         '<button type="button" class="exam-opt-remove" title="Remove option">&#215;</button>';
       optList.appendChild(opt);
       if (prefillText) opt.querySelector('.exam-opt-text').value = prefillText;
+      if (includeFeedback && prefillFeedback) opt.querySelector('.exam-opt-feedback').value = prefillFeedback;
       opt.querySelector('.exam-opt-remove').addEventListener('click', () => {
         if (optList.children.length <= 2) return; // minimum two options
         opt.remove();
@@ -1280,7 +1314,7 @@
         '<div class="exam-q-options feedback-q-options" style="display:none">' +
           '<div class="exam-q-options-list"></div>' +
           '<button type="button" class="exam-opt-add">+ Add option</button>' +
-          '<div class="exam-opt-hint">Select the radio beside the correct answer. Students are told if they got it right and shown the correct answer in their feedback.</div>' +
+          '<div class="exam-opt-hint">Select the correct answer and add feedback for every option. After submitting, students see why their choice was or was not correct.</div>' +
         '</div>' +
         '<div class="exam-q-marks feedback-q-marks"><label>Marks</label><input type="number" min="1" step="1" value="1"></div>' +
         '<div class="exam-q-attach"></div>';
@@ -1310,13 +1344,13 @@
         optsWrap.style.display = isMc ? '' : 'none';
         critEl.style.display = isMc ? 'none' : '';
         if (isMc && optList.children.length === 0) {
-          for (let i = 0; i < 4; i++) addExamOption(optList, qid);
+          for (let i = 0; i < 4; i++) addExamOption(optList, qid, '', true, '');
         }
       }
       typeSel.addEventListener('change', applyFeedbackQType);
       row.querySelector('.exam-opt-add').addEventListener('click', () => {
         if (optList.children.length >= 6) return; // maximum six options
-        addExamOption(optList, qid);
+        addExamOption(optList, qid, '', true, '');
       });
       // Prefill a multiple-choice question (used by the in-place editor).
       if (prefill && prefill.type === 'multiple_choice') {
@@ -1324,7 +1358,7 @@
         applyFeedbackQType();
         optList.innerHTML = '';
         (prefill.options || []).forEach((o) => {
-          const opt = addExamOption(optList, qid, o.text);
+          const opt = addExamOption(optList, qid, o.text, true, o.feedback || '');
           opt.dataset.oid = o.id;
           if (o.id === prefill.correct_option_id) opt.querySelector('.exam-opt-correct').checked = true;
         });
@@ -1369,7 +1403,11 @@
         if (type === 'multiple_choice') {
           const optEls = Array.from(row.querySelectorAll('.exam-q-options-list .exam-opt'));
           q.options = optEls
-            .map((o) => ({ id: o.dataset.oid, text: (o.querySelector('.exam-opt-text').value || '').trim() }))
+            .map((o) => ({
+              id: o.dataset.oid,
+              text: (o.querySelector('.exam-opt-text').value || '').trim(),
+              feedback: (o.querySelector('.exam-opt-feedback').value || '').trim(),
+            }))
             .filter((o) => o.text);
           const checked = optEls.find((o) => o.querySelector('.exam-opt-correct').checked);
           q.correct_option_id = checked ? checked.dataset.oid : null;
@@ -1487,7 +1525,9 @@
       // when multiple, the questions editor) only applies there.
       const isEssayTakeHome = !isMaths && selectedTaskMode === 'feedback_task';
       const essayFormatGroup = document.getElementById('essayFormatGroup');
+      const responseFormatGroup = document.getElementById('responseFormatGroup');
       if (essayFormatGroup) essayFormatGroup.style.display = isEssayTakeHome ? '' : 'none';
+      if (responseFormatGroup) responseFormatGroup.style.display = isEssayTakeHome ? '' : 'none';
       if (!isEssayTakeHome) {
         selectedEssayFormat = 'single';
         const fg = document.getElementById('feedbackQuestionsGroup');
@@ -1600,6 +1640,7 @@
           if (qs[i].type === 'multiple_choice') {
             if (!qs[i].options || qs[i].options.length < 2) { alert('Question ' + (i + 1) + ' needs at least two answer options.'); restoreButtons(); return; }
             if (!qs[i].correct_option_id) { alert('Question ' + (i + 1) + ' needs the correct answer selected.'); restoreButtons(); return; }
+            if (qs[i].options.some(o => !o.feedback)) { alert('Question ' + (i + 1) + ' needs student feedback for every answer option.'); restoreButtons(); return; }
           }
         }
         questionsPayload = qs;
@@ -1633,6 +1674,18 @@
         restoreButtons();
         return;
       }
+      const responseFormatEl = document.getElementById('responseFormatSelect');
+      const selectedResponseFormat = responseFormatEl ? responseFormatEl.value : '';
+      const needsResponseFormat = !isMaths && task_mode === 'feedback_task';
+      if (needsResponseFormat && !selectedResponseFormat) {
+        alert('Choose the expected response format so feedback is calibrated to the task.');
+        if (responseFormatEl) responseFormatEl.focus();
+        restoreButtons();
+        return;
+      }
+      const task_type = isMaths
+        ? 'Mathematical working'
+        : (selectedResponseFormat || null);
       const rawCriteria = document.getElementById('criteriaText').value.trim();
       // Assessment tasks require criteria (or, for maths, a marking guideline).
       // Quick tasks don't. selectedSubjectType controls which one the same
@@ -1702,6 +1755,7 @@
             outcomes, criteria_text, notes, publish: !!publish, typed_response_only,
             hide_criteria_from_students,
             task_mode, completion_only,
+            task_type,
             subject_type: selectedSubjectType,
             marking_guideline: markingGuidelineToSend,
             worked_solution: workedSolutionToSend,

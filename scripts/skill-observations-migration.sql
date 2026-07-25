@@ -49,6 +49,8 @@ create index if not exists skill_observations_student_dim_time
 create index if not exists skill_observations_disc_dim_time
   on skill_observations (discipline, dimension, observed_at);
 
--- Service-role only (same as student_skill_profile): no RLS policies, the API
--- authorises every read/write. If RLS is enabled project-wide, add a
--- deny-by-default and let the service key bypass it.
+-- Service-role only (same as student_skill_profile): no client policies. The
+-- API authorises every read/write and the service key bypasses RLS.
+alter table public.skill_observations enable row level security;
+revoke all privileges on table public.skill_observations from anon, authenticated;
+grant select, insert, update, delete on table public.skill_observations to service_role;

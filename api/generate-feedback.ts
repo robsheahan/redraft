@@ -1,20 +1,72 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { buildSystemPrompt, buildUserPrompt, buildCriteriaCheckPrompt } from '../prompts/feedback-system.js';
+import { buildSystemPrompt, buildUserPrompt } from '../prompts/feedback-system.js';
 import { getSupabase } from '../lib/auth.js';
-import { getDisciplineForCourse, skillDiscipline } from '../data/nesa-courses.js';
+import {
+  getDisciplineForCourse,
+  getExactNesaCourse,
+  skillDiscipline,
+} from '../data/nesa-courses.js';
 import { currentYearLevelFromGraduationYear } from '../data/nesa-reference.js';
-import { VERB_DEPTH_MAP } from '../data/nesa-reference.js';
-import { generateInlineSuggestions } from '../lib/generate-inline-suggestions.js';
+import {
+  acceptedInlineAnnotations,
+  generateInlineSuggestions,
+  inlinePlanTextsFromFeedback,
+  inlineStrengthPlanTextsFromFeedback,
+} from '../lib/generate-inline-suggestions.js';
 import { extractTaskVerbs } from '../lib/task-verbs.js';
 import { checkAndLogRateLimit } from '../lib/rate-limit.js';
 import { captureError } from '../lib/sentry.js';
-import { callTool } from '../lib/anthropic-tool-call.js';
-import { HOLISTIC_FEEDBACK_TOOL, CRITERIA_CHECK_TOOL } from '../lib/feedback-tools.js';
 import { looksLikeBandRubric, stripBandLabels } from '../lib/rubric-detect.js';
 import { postCompletionIfLinked } from '../lib/lti/ags.js';
 import { recordSkillSignals, readSkillProfile } from '../lib/skill-profile.js';
-import { wrapUntrusted, capLen, sanitizeLabel } from '../lib/prompt-safety.js';
+import { capLen, sanitizeLabel } from '../lib/prompt-safety.js';
 import { withHandler } from '../lib/with-handler.js';
+import { buildWrittenTaskDescription } from '../lib/feedback-context.js';
+import { generateGoldWrittenFeedback } from '../lib/feedback-quality.js';
+import { addStableCriterionIds, formatStructuredRubricForFeedback } from '../lib/feedback-criteria.js';
+
+const OWN_TASK_RESPONSE_FORMATS = new Set([
+  'Short written response',
+  'Extended written response',
+  'Analytical essay',
+  'Comparative response',
+  'Source or stimulus analysis',
+  'Report or proposal',
+  'Practical or scientific report',
+  'Case-study response',
+  'Imaginative or discursive composition',
+  'Reflection or rationale',
+  'Audience-specific composition',
+  'Design or project evaluation',
+  'Language composition',
+  'VET evidence response',
+  'Mixed written responses',
+]);
+
+type StoredFeedbackTaskRoute = {
+  task_mode?: unknown;
+  subject_type?: unknown;
+  questions?: unknown;
+};
+
+/**
+ * The scalar written endpoint is deliberately narrower than the task table:
+ * only a take-home written task with one scalar question belongs here. Keeping
+ * this server-side prevents a forged/stale client request from routing maths,
+ * exams, quick tasks, or multi-question work through the wrong guardrails.
+ */
+export function writtenFeedbackTaskRouteError(task: StoredFeedbackTaskRoute): string | null {
+  if (task.task_mode !== 'feedback_task') {
+    return 'AI draft feedback is only available for take-home feedback tasks.';
+  }
+  if (task.subject_type !== 'essay') {
+    return 'This task is not a single written-response task. Use the maths feedback route instead.';
+  }
+  if (Array.isArray(task.questions) && task.questions.length > 0) {
+    return 'This task has multiple questions. Use the multi-question feedback route instead.';
+  }
+  return null;
+}
 
 export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, async (req, res, ctx) => {
   const user = ctx.user!;
@@ -84,6 +136,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
   let resolvedCriteria = criteria || [];
   let resolvedOutcomes = outcomes || [];
   let resolvedTitle = task_title || null;
+  let resolvedTotalMarks = req.body?.total_marks ?? null;
 
   // Daily "distinct tasks started today" count for the per-day caps. Counts the
   // distinct tasks (teacher task_id or own_task_id) this student STARTED — i.e.
@@ -112,6 +165,8 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
     const { data: task } = await supabase.from('tasks').select('*').eq('id', task_id).maybeSingle();
     if (!task) return res.status(404).json({ error: 'Task not found.' });
     if (!task.published_at) return res.status(400).json({ error: 'This task is a draft and not yet open for submissions.' });
+    const routeError = writtenFeedbackTaskRouteError(task);
+    if (routeError) return res.status(400).json({ error: routeError });
 
     // Student must be a member of the task's class
     const { data: membership } = await supabase
@@ -126,6 +181,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
     resolvedOutcomes = task.outcomes || [];
     resolvedTaskType = task.task_type || null;
     resolvedTitle = task.title || null;
+    resolvedTotalMarks = task.total_marks ?? null;
     teacherNotes = task.notes || null;
 
     // Fail closed: if we can't read the prior drafts we can't enforce the
@@ -160,6 +216,23 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
     const supabase = getSupabase();
     if (!own_task_id || !own_task_title) {
       return res.status(400).json({ error: 'Give your own task a title before getting feedback.' });
+    }
+    if (!String(resolvedQuestion || '').trim()) {
+      return res.status(400).json({ error: 'Enter the full task question before getting feedback.' });
+    }
+    if (!String(resolvedCourse || '').trim()) {
+      return res.status(400).json({ error: 'Choose a course before getting feedback.' });
+    }
+    const canonicalOwnTaskCourse = getExactNesaCourse(String(resolvedCourse));
+    if (!canonicalOwnTaskCourse) {
+      return res.status(400).json({ error: 'Choose a recognised course from the course list.' });
+    }
+    resolvedCourse = canonicalOwnTaskCourse.name;
+    if (
+      !String(resolvedTaskType || '').trim()
+      || !OWN_TASK_RESPONSE_FORMATS.has(String(resolvedTaskType))
+    ) {
+      return res.status(400).json({ error: 'Choose a valid response format for your task.' });
     }
     resolvedTitle = own_task_title;
 
@@ -227,16 +300,45 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
     if (teacherNotes) teacherNotes = capLen(teacherNotes, 2000);
     if (resolvedCourse) resolvedCourse = sanitizeLabel(resolvedCourse, 80);
     if (resolvedTitle) resolvedTitle = capLen(resolvedTitle, 200);
+    if (resolvedTaskType) {
+      resolvedTaskType = capLen(String(resolvedTaskType), 100);
+      if (!OWN_TASK_RESPONSE_FORMATS.has(resolvedTaskType)) {
+        return res.status(400).json({ error: 'Choose a valid response format for your task.' });
+      }
+    }
+    if (resolvedTotalMarks !== null && resolvedTotalMarks !== undefined && resolvedTotalMarks !== '') {
+      const marks = Number(resolvedTotalMarks);
+      if (!Number.isFinite(marks) || marks <= 0 || marks > 1000) {
+        return res.status(400).json({ error: 'Total marks must be between 1 and 1000.' });
+      }
+      resolvedTotalMarks = marks;
+    } else {
+      resolvedTotalMarks = null;
+    }
   }
 
   const taskVerbs = extractTaskVerbs(String(resolvedQuestion || ''));
   const taskVerb = taskVerbs[0] || null;
 
-  const taskDescription = resolvedCourse
-    ? `${resolvedCourse}\n\nQuestion:\n${resolvedQuestion}`
-    : `Question:\n${resolvedQuestion}`;
+  const taskDescription = buildWrittenTaskDescription({
+    course: resolvedCourse,
+    sharedInstructions: resolvedTask?.instructions || null,
+    question: String(resolvedQuestion || ''),
+    totalMarks: resolvedTotalMarks,
+    taskType: resolvedTaskType,
+    unavailableAttachmentNames: Array.from({
+      length:
+        (Array.isArray(resolvedTask?.teacher_attachments) ? resolvedTask.teacher_attachments.length : 0)
+        + (Array.isArray(student_attachments) ? student_attachments.length : 0),
+    }, (_, index) => `Attachment ${index + 1}`),
+  });
 
   const rawCriteriaText = resolvedCriteriaText || null;
+  // In exam-style mode, teacher criteria are not student feedback context.
+  // Exclude them from the generation prompt entirely; the teacher can still
+  // use them when grading. This is safer than asking a model to read hidden
+  // wording and merely promising not to repeat it.
+  const hideCriteriaFromStudent = !!(resolvedTask && (resolvedTask as any).hide_criteria_from_students);
   const mappedCriteria = !rawCriteriaText && Array.isArray(resolvedCriteria)
     ? resolvedCriteria.map((c: any) => {
         const marksStr = String(c.marks || '0');
@@ -255,10 +357,29 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
   //      model to synthesise the distinct quality dimensions described
   //      across the bands (e.g. "depth of analysis", "use of evidence")
   //      and give per-dimension strengths/improvements — no band labels.
-  const isBandRubric = looksLikeBandRubric(rawCriteriaText);
-  const criteriaTextForModel = rawCriteriaText && isBandRubric
-    ? stripBandLabels(rawCriteriaText)
-    : rawCriteriaText;
+  const structuredCriteria = formatStructuredRubricForFeedback(resolvedTask?.criteria_structured);
+  const isBandRubric = structuredCriteria?.kind === 'band' || looksLikeBandRubric(rawCriteriaText);
+  const visibleCriteriaCandidate = hideCriteriaFromStudent
+    ? null
+    : structuredCriteria?.text
+      || (rawCriteriaText && isBandRubric
+        ? stripBandLabels(rawCriteriaText)
+        : rawCriteriaText)
+      || (mappedCriteria.length
+        ? mappedCriteria.map((criterion, index) =>
+            `C${index + 1}. ${criterion.name}: ${criterion.description}`,
+          ).join('\n')
+        : null);
+  const stableCriteria = addStableCriterionIds(
+    visibleCriteriaCandidate,
+    isBandRubric ? 'band' : 'criterion',
+  );
+  const criteriaTextForModel = stableCriteria?.text || null;
+  const criteriaForModel: typeof mappedCriteria = [];
+  const hasVisibleCriteria = !!(
+    (criteriaTextForModel && criteriaTextForModel.trim())
+    || criteriaForModel.length > 0
+  );
 
   const outcomesList = (resolvedOutcomes || []).map((o: any) =>
     typeof o === 'string' ? o : o.code || ''
@@ -287,7 +408,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
     taskVerb: taskVerb || undefined,
     taskVerbs: taskVerbs.length > 0 ? taskVerbs : undefined,
     outcomes: outcomesList,
-    criteria: mappedCriteria,
+    criteria: criteriaForModel,
     criteriaText: criteriaTextForModel || undefined,
     studentText: draft,
     teacherNotes: teacherNotes || undefined,
@@ -303,116 +424,70 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
       ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 0 })
       : undefined;
 
-    // Pass 2 prompt (independent — doesn't depend on Pass 1). Runs for both
-    // band-style and per-criterion rubrics; the system prompt switches on
-    // isBandRubric (see buildCriteriaCheckPrompt above).
-    // hide_criteria_from_students: skip Pass 2 entirely. The student should
-    // never see criterion-by-criterion AI feedback when the teacher has
-    // chosen exam-style mode. The rubric + per-criterion teacher marks
-    // reveal post-grading via feedback.html's teacher tab.
-    const hideCriteriaFromStudent = !!(resolvedTask && (resolvedTask as any).hide_criteria_from_students);
-    const hasCriteria = !hideCriteriaFromStudent && (!!(rawCriteriaText && rawCriteriaText.trim()) || mappedCriteria.length > 0);
-    const criteriaBlock: string = (criteriaTextForModel && criteriaTextForModel.trim())
-      || (mappedCriteria.length > 0
-          ? mappedCriteria.map((c, i) => `${i + 1}. ${c.name} (${c.maxMarks} marks): ${c.description}`).join('\n')
-          : 'No specific criteria provided — assess against general HSC standards');
-
-    const criteriaCheckPrompt = `ASSESSMENT TASK:
-${isOwnTaskSubmission ? wrapUntrusted('student_task_brief', taskDescription) : taskDescription}
-
-MARKING CRITERIA:
-${isOwnTaskSubmission ? wrapUntrusted('student_task_criteria', criteriaBlock) : criteriaBlock}
-
----
-
-STUDENT'S DRAFT RESPONSE:
-${wrapUntrusted('student_draft', draft)}
-
----
-
-Assess this draft against each marking criterion above. Address every criterion individually.`;
-
-    // All 3 passes in parallel. Total time = max(Pass1, Pass2, Pass3)
-    // instead of Pass1 + max(Pass2, Pass3) = roughly half the wall clock.
-    // Pass 3 used to receive Pass 1's improvements as context for its
-    // linked_improvement_index field; we drop that to allow parallel
-    // execution. The trade-off is that annotations no longer cross-link
-    // back to specific holistic improvements, but they still anchor to
-    // exact draft quotes which is the more important coherence signal.
-    //
-    // Each pass uses forced tool-use (`tool_choice` pinned to a named tool)
-    // so the SDK returns structured input that conforms to the tool schema —
-    // no JSON parsing, no "model wrote prose first" failure mode. callTool
-    // also retries once on transient errors (429, 5xx, network blips,
-    // missing tool_use block).
+    // One validated diagnostic plan is the source of truth for strengths,
+    // task/criteria alignment and revision actions. Inline notes are generated
+    // afterwards from those exact action IDs, so every student-facing view
+    // points back to the same diagnosis.
     const t0 = Date.now();
-    const pass2Promise = hasCriteria
-      ? callTool<{ criteria_feedback: any }>({
-          client,
-          model: 'claude-sonnet-5',
-          max_tokens: 2000,
-          system: buildCriteriaCheckPrompt(resolvedCourse as string || undefined, isBandRubric),
-          user: criteriaCheckPrompt,
-          tool: CRITERIA_CHECK_TOOL,
-          cacheSystem: true,
-          label: 'feedback:criteria',
-          requiredKeys: ['criteria_feedback'],
-        })
-      : Promise.resolve(null);
-    const [pass1Settled, pass2Settled, inlineSettled] = await Promise.allSettled([
-      callTool<Record<string, any>>({
+    let generated;
+    try {
+      generated = await generateGoldWrittenFeedback({
         client,
-        model: 'claude-sonnet-5',
-        max_tokens: 5000,
         system: systemPrompt,
         user: userPrompt,
-        tool: HOLISTIC_FEEDBACK_TOOL,
-        cacheSystem: true,
         label: 'feedback:holistic',
+        draft: draftStr,
+        hiddenText: [hideCriteriaFromStudent ? rawCriteriaText : null, teacherNotes]
+          .filter(Boolean)
+          .join('\n'),
+        criteriaExpected: hasVisibleCriteria,
+        taskSource: taskDescription,
+        criteriaSource: criteriaTextForModel,
+        expectedCriterionIds: stableCriteria?.ids || [],
+        isRevision: priorDrafts.length > 0,
         allowFallback: true,
-        // Student-facing essentials. A truncation that cuts into these makes
-        // Pass 1 fail (→ friendly 502, draft NOT consumed) rather than persist
-        // gutted feedback. The trailing skill_assessment is intentionally not
-        // required — the schema orders it last so truncation drops it first.
-        requiredKeys: ['what_youve_done_well', 'improvements', 'top_priority'],
-      }),
-      pass2Promise,
-      generateInlineSuggestions(client, {
+      });
+    } catch (reason: any) {
+      console.error('[generate-feedback] holistic quality gate failed:', reason?.message || reason);
+      captureError(reason, { stage: 'holistic-quality', task_id, user_id: user?.id });
+      return res.status(502).json({
+        error: 'Could not generate reliable feedback. Please try again — your draft was not lost.',
+      });
+    }
+
+    const initialFeedback = generated.value;
+    const holisticImprovements = inlinePlanTextsFromFeedback(initialFeedback);
+    const inlineResult = await generateInlineSuggestions(client, {
         taskDescription,
+        untrustedTask: isOwnTaskSubmission,
         taskVerbs: taskVerbs.length > 0 ? taskVerbs : undefined,
         studentText: draft,
-        holisticImprovements: [],
+        holisticImprovements,
+        strengthEvidenceQuotes: Array.isArray(initialFeedback.anchored_strengths)
+          ? initialFeedback.anchored_strengths
+              .map((item: any) => typeof item?.evidence_quote === 'string' ? item.evidence_quote : '')
+              .filter(Boolean)
+          : [],
+        strengthPlanTexts: inlineStrengthPlanTextsFromFeedback(initialFeedback),
         courseName: resolvedCourse as string || undefined,
         discipline: discipline || undefined,
-      }),
-    ]);
-    console.log('[generate-feedback] all 3 passes settled in', (Date.now() - t0) + 'ms');
-
-    // Pass 1 is load-bearing — without it we have no feedback to return.
-    // With forced tool use + 1 retry, the only failure modes left are
-    // hard API errors (auth, sustained outage, content filter). Surface
-    // a friendly retry message in those cases.
-    if (pass1Settled.status !== 'fulfilled') {
-      const reason = pass1Settled.reason;
-      console.error('[generate-feedback] Pass 1 rejected after retries:', reason?.message || reason);
-      captureError(reason, { stage: 'pass1', task_id, user_id: user?.id });
-      return res.status(502).json({ error: 'Could not generate feedback. Please try again — your draft was not lost.' });
+        yearLevel,
+      });
+    const inlineSuggestions = acceptedInlineAnnotations(inlineResult);
+    if (inlineSuggestions === null) {
+      const reason = new Error(inlineResult.error || 'Inline feedback provider failed');
+      console.error('[generate-feedback] inline pass failed:', reason.message);
+      captureError(reason, { stage: 'inline-feedback', task_id, user_id: user?.id });
+      return res.status(502).json({
+        error: 'Could not generate reliable feedback. Please try again — your draft was not lost.',
+      });
     }
-    const initialFeedback = pass1Settled.value.value;
-
-    let criteriaFeedback: any = null;
-    if (pass2Settled.status === 'fulfilled' && pass2Settled.value) {
-      criteriaFeedback = pass2Settled.value.value?.criteria_feedback || null;
-    } else if (pass2Settled.status === 'rejected') {
-      console.warn('[generate-feedback] Pass 2 rejected after retries:', pass2Settled.reason?.message || pass2Settled.reason);
-    }
-
-    let inlineSuggestions: any[] = [];
-    if (inlineSettled.status === 'fulfilled') {
-      inlineSuggestions = inlineSettled.value.annotations;
-    } else {
-      console.warn('[generate-feedback] Pass 3 rejected:', inlineSettled.reason?.message || inlineSettled.reason);
-    }
+    console.log(
+      '[generate-feedback] coherent generation settled in',
+      (Date.now() - t0) + 'ms',
+      'quality_attempts=',
+      generated.qualityAttempts,
+    );
 
     // Pull the skill read out of the holistic output — it's captured for the
     // skill database, never shown to the student.
@@ -420,13 +495,19 @@ Assess this draft against each marking criterion above. Address every criterion 
 
     const feedback = {
       ...holisticFields,
-      criteria_feedback: criteriaFeedback,
       inline_suggestions: inlineSuggestions,
-      // Lets the renderer label the criteria_feedback section appropriately
-      // — "Feedback by quality dimension" for band rubrics (where the model
-      // synthesises dimensions from band descriptors), "Feedback by marking
-      // criterion" for everything else.
       is_band_rubric: isBandRubric,
+      generation: {
+        feedback_version: 2,
+        prompt_version: 'writing-gold-v2-2026-07-25',
+        quality_attempts: generated.qualityAttempts,
+        quality_gate_passed: true,
+        provider: generated.providerResult.provider,
+        model: generated.providerResult.model,
+        fallback_from: generated.providerResult.fallback_from || null,
+        task_type: resolvedTaskType || null,
+        total_marks: resolvedTotalMarks || null,
+      },
     };
 
     const successPayload = {
@@ -474,12 +555,55 @@ Assess this draft against each marking criterion above. Address every criterion 
       }).select('id').single();
       // 23505 = a concurrent/duplicate submit already stored this
       // draft_version (double-click). The unique index kept it from becoming a
-      // second row + a second round of Sonnet spend; the student still gets
-      // their feedback, so return it and skip the side-effects the winning
-      // request already ran — don't 500.
+      // second row. Return only the already-persisted feedback winner; a
+      // concurrent final-submission row uses the same unique key and must never
+      // be mistaken for generated feedback.
       if (insertErr && (insertErr as any).code === '23505') {
         console.warn('[generate-feedback] duplicate draft insert ignored (idempotent)', { task_id, user_id: user.id, draftVersion });
-        return res.status(200).json(successPayload);
+        let winnerQuery = supabase
+          .from('submissions')
+          .select('feedback, draft_text, question, course, draft_version, submitted_for_marking, own_task_title')
+          .eq('student_id', user.id)
+          .eq('draft_version', draftVersion);
+        winnerQuery = task_id
+          ? winnerQuery.eq('task_id', task_id)
+          : winnerQuery.eq('own_task_id', own_task_id);
+        const { data: persistedWinner, error: winnerErr } = await winnerQuery
+          .limit(1)
+          .maybeSingle();
+        if (winnerErr || !persistedWinner) {
+          captureError(winnerErr || new Error('Duplicate winner not found'), {
+            stage: 'submission-duplicate-read',
+            task_id,
+            user_id: user.id,
+          });
+          return res.status(500).json({ error: 'Your submission was saved, but could not be reloaded. Please refresh.' });
+        }
+        if (
+          persistedWinner.submitted_for_marking === true
+          || !persistedWinner.feedback
+          || typeof persistedWinner.feedback !== 'object'
+          || persistedWinner.feedback.feedback_version !== 2
+        ) {
+          return res.status(409).json({
+            code: 'SUBMISSION_STATE_CHANGED',
+            error: 'This task was submitted or changed in another tab. Refresh to see its current state.',
+          });
+        }
+        const persistedTaskVerbs = extractTaskVerbs(String(persistedWinner.question || ''));
+        return res.status(200).json({
+          feedback: persistedWinner.feedback,
+          draft_text: persistedWinner.draft_text,
+          meta: {
+            ...successPayload.meta,
+            question: persistedWinner.question ?? successPayload.meta.question,
+            course: persistedWinner.course ?? successPayload.meta.course,
+            title: persistedWinner.own_task_title ?? successPayload.meta.title,
+            taskVerb: persistedTaskVerbs[0] || null,
+            taskVerbs: persistedTaskVerbs,
+            draftVersion: Number(persistedWinner.draft_version) || draftVersion,
+          },
+        });
       }
       // Any other failure means the draft was never stored — surfacing it (as
       // the maths path does) beats silently returning feedback that the 3-draft

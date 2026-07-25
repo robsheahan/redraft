@@ -11,34 +11,39 @@ export const TASK_VERBS = [
   'compare and contrast', 'critically analyse', 'critically evaluate', 'account for',
   'analyse', 'analyze', 'appreciate', 'apply', 'assess',
   'calculate', 'clarify', 'classify', 'compare', 'construct', 'contrast',
-  'deduce', 'demonstrate', 'describe', 'discuss', 'distinguish',
+  'deduce', 'define', 'demonstrate', 'describe', 'discuss', 'distinguish',
   'evaluate', 'examine', 'explain', 'extract', 'extrapolate',
   'identify', 'interpret', 'investigate', 'justify',
-  'outline', 'predict', 'propose', 'recommend', 'recount',
+  'outline', 'predict', 'propose', 'recall', 'recommend', 'recount',
+  'summarise', 'synthesize', 'synthesise',
 ];
 
 export function extractTaskVerbs(question: string): string[] {
-  const qLower = question.toLowerCase();
-
-  const found: { verb: string; index: number }[] = [];
+  const found: { verb: string; index: number; end: number }[] = [];
   for (const v of TASK_VERBS) {
-    const idx = qLower.indexOf(v);
-    if (idx !== -1) found.push({ verb: v, index: idx });
+    const pattern = v
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      .replace(/\s+/g, '\\s+');
+    const re = new RegExp(`\\b${pattern}\\b`, 'gi');
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(question)) !== null) {
+      found.push({ verb: v, index: match.index, end: match.index + match[0].length });
+    }
   }
 
   if (found.length === 0) return [];
 
-  // Remove single-word verbs that are part of a matched multi-word verb
-  const filtered = found.filter(f => {
-    return !found.some(other =>
-      other.verb !== f.verb &&
-      other.verb.length > f.verb.length &&
-      other.verb.includes(f.verb)
-    );
-  });
+  // Prefer the longest phrase only where matches physically overlap. A later
+  // standalone "analyse" remains visible even when the question also says
+  // "critically analyse" in a different clause.
+  const selected: typeof found = [];
+  for (const candidate of found.sort((a, b) => a.index - b.index || b.end - b.index - (a.end - a.index))) {
+    if (selected.some((other) => candidate.index < other.end && candidate.end > other.index)) continue;
+    selected.push(candidate);
+  }
 
   const seen = new Set<string>();
-  return filtered
+  return selected
     .sort((a, b) => a.index - b.index)
     .filter(f => {
       if (seen.has(f.verb)) return false;

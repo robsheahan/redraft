@@ -17,71 +17,237 @@ type Tool = Anthropic.Messages.Tool;
 export const HOLISTIC_FEEDBACK_TOOL: Tool = {
   name: 'provide_feedback',
   description:
-    'Return structured formative feedback on the student draft. The shape mirrors what the student-facing UI renders — every field must be present.',
+    'Return one evidence-grounded formative diagnosis of the student draft. Every strength and revision action is anchored to the draft or an explicit missing task requirement.',
   input_schema: {
     type: 'object',
+    additionalProperties: false,
     properties: {
-      what_youve_done_well: {
-        type: 'object',
-        properties: {
-          summary: { type: 'array', items: { type: 'string' } },
-          detail: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['summary', 'detail'],
+      feedback_version: {
+        type: 'integer',
+        enum: [2],
+        description: 'Schema version. Always 2.',
       },
-      task_verb_check: {
+      revision_progress: {
         type: 'object',
+        additionalProperties: false,
+        description: 'Progress against earlier feedback. On Draft 1 use is_revision=false and two empty arrays.',
         properties: {
-          summary: { type: 'string' },
-          detail: { type: 'string' },
+          is_revision: { type: 'boolean' },
+          resolved: {
+            type: 'array',
+            minItems: 0,
+            maxItems: 3,
+            items: { type: 'string', minLength: 1, maxLength: 350 },
+            description: 'Specific earlier issues visibly fixed in the current text.',
+          },
+          still_working: {
+            type: 'array',
+            minItems: 0,
+            maxItems: 3,
+            items: { type: 'string', minLength: 1, maxLength: 350 },
+            description: 'Earlier issues that remain or are only partly resolved.',
+          },
         },
-        required: ['summary', 'detail'],
+        required: ['is_revision', 'resolved', 'still_working'],
       },
-      improvements: {
-        type: 'object',
-        properties: {
-          summary: { type: 'array', items: { type: 'string' } },
-          detail: { type: 'array', items: { type: 'string' } },
+      anchored_strengths: {
+        type: 'array',
+        minItems: 0,
+        maxItems: 2,
+        description: 'Zero to two genuine strengths. Never pad weak or incomplete work with invented praise.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            evidence_quote: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 400,
+              description: 'An exact, character-for-character quote copied from the student draft.',
+            },
+            why_it_works: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 500,
+              description: 'Why this exact choice helps answer the task.',
+            },
+            keep_doing: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 240,
+              description: 'A short instruction identifying what the student should preserve.',
+            },
+          },
+          required: ['evidence_quote', 'why_it_works', 'keep_doing'],
         },
-        required: ['summary', 'detail'],
+      },
+      task_alignment: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          status: {
+            type: 'string',
+            enum: ['met', 'partly_met', 'not_yet', 'not_assessable'],
+          },
+          summary: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 500,
+            description: 'Plain-language judgement of how fully the response performs the explicit task.',
+          },
+          evidence_quote: {
+            type: 'string',
+            maxLength: 400,
+            description: 'Optional exact quote from the draft that best demonstrates the alignment judgement.',
+          },
+        },
+        required: ['status', 'summary'],
+      },
+      revision_actions: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 3,
+        description: 'The one to three highest-leverage, non-overlapping changes, ordered by priority.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            id: {
+              type: 'string',
+              pattern: '^A[1-3]$',
+              description: 'Stable action ID in priority order: A1, A2 or A3.',
+            },
+            priority: { type: 'integer', minimum: 1, maximum: 3 },
+            summary: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 220,
+              description: 'Specific diagnosis plus revision direction; never a generic instruction such as “add more detail”.',
+            },
+            anchor: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                kind: {
+                  type: 'string',
+                  enum: ['quote', 'missing_requirement', 'whole_response'],
+                },
+                text: {
+                  type: 'string',
+                  minLength: 1,
+                  maxLength: 500,
+                  description: 'Exact draft quote, exact task requirement, or a precise whole-response location.',
+                },
+                occurrence: {
+                  type: 'integer',
+                  minimum: 1,
+                  description: 'For a repeated quote, which occurrence in the draft this means.',
+                },
+              },
+              required: ['kind', 'text'],
+            },
+            diagnosis: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 700,
+              description: 'What is happening at the anchor and what is missing or insecure.',
+            },
+            why_it_matters: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 500,
+              description: 'Why fixing this would improve the response to this specific task.',
+            },
+            steps: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 3,
+              items: { type: 'string', minLength: 1, maxLength: 350 },
+              description: 'Concrete revision operations. Do not supply task-specific claims, evidence or replacement wording.',
+            },
+            self_check: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 350,
+              description: 'A question the student can use to check whether this change worked.',
+            },
+            criterion_reference: {
+              type: 'string',
+              maxLength: 300,
+              description: 'Optional plain-language criterion or explicit task component this action addresses.',
+            },
+          },
+          required: ['id', 'priority', 'summary', 'anchor', 'diagnosis', 'why_it_matters', 'steps', 'self_check'],
+        },
+      },
+      criteria_alignment: {
+        type: 'array',
+        minItems: 0,
+        maxItems: 12,
+        description: 'One concise status for each supplied criterion or distinct quality dimension. Empty only when no criteria were supplied.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            criterion_id: {
+              type: 'string',
+              pattern: '^[CD][0-9]{1,2}$',
+              description: 'Copy the stable C# or D# identifier supplied with this criterion.',
+            },
+            requirement: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 400,
+              description: 'Plain-language criterion or quality dimension; never include a band, grade or mark range.',
+            },
+            status: {
+              type: 'string',
+              enum: ['met', 'partly_met', 'not_yet', 'not_assessable'],
+            },
+            evidence_quote: {
+              type: 'string',
+              maxLength: 400,
+              description: 'Optional exact quote copied from the draft.',
+            },
+            feedback: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 600,
+              description: 'Evidence-grounded reason and, where needed, a concise revision direction.',
+            },
+          },
+          required: ['criterion_id', 'requirement', 'status', 'feedback'],
+        },
       },
       overall: {
         type: 'object',
+        additionalProperties: false,
         properties: {
-          summary: { type: 'string' },
-          detail: { type: 'string' },
+          summary: { type: 'string', minLength: 1, maxLength: 300 },
+          detail: { type: 'string', minLength: 1, maxLength: 800 },
         },
         required: ['summary', 'detail'],
       },
-      top_priority: {
-        type: 'object',
-        properties: {
-          summary: { type: 'string' },
-          detail: { type: 'string' },
-        },
-        required: ['summary', 'detail'],
+      submission_check: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 400,
+        description: 'One final task-specific self-check that does not reveal or write the answer.',
       },
-      what_a_strong_response_includes: {
-        type: 'object',
-        properties: {
-          summary: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['summary'],
-      },
-      self_check: { type: 'string' },
       // Captured for the ProofReady skill database — pulled out server-side and
       // never shown to the student. Listed last so a max_tokens truncation
       // drops it before any student-facing field.
       skill_assessment: buildSkillAssessmentSchema('writing'),
     },
     required: [
-      'what_youve_done_well',
-      'task_verb_check',
-      'improvements',
+      'feedback_version',
+      'revision_progress',
+      'anchored_strengths',
+      'task_alignment',
+      'revision_actions',
+      'criteria_alignment',
       'overall',
-      'top_priority',
-      'what_a_strong_response_includes',
-      'self_check',
+      'submission_check',
       'skill_assessment',
     ],
   },
@@ -116,11 +282,15 @@ export const INLINE_SUGGESTIONS_TOOL: Tool = {
     'Return inline annotations anchored to exact verbatim quotes from the draft. Each quote MUST appear in the draft character-for-character — quotes that do not match are dropped.',
   input_schema: {
     type: 'object',
+    additionalProperties: false,
     properties: {
       inline_suggestions: {
         type: 'array',
+        minItems: 0,
+        maxItems: 6,
         items: {
           type: 'object',
+          additionalProperties: false,
           properties: {
             quote: {
               type: 'string',
@@ -135,7 +305,7 @@ export const INLINE_SUGGESTIONS_TOOL: Tool = {
               type: 'string',
               enum: ['strength', 'clarity', 'evidence', 'depth', 'structure', 'task_alignment', 'mechanics'],
             },
-            comment: { type: 'string' },
+            comment: { type: 'string', minLength: 1, maxLength: 500 },
             linked_improvement_index: {
               type: 'integer',
               minimum: 0,
@@ -225,6 +395,7 @@ export const MATHS_PER_LINE_DIAGNOSTIC_TOOL: Tool = {
       },
       step_gaps: {
         type: 'array',
+        maxItems: 61,
         description: "Mark-bearing steps from the marking guideline that the student SKIPPED, expressed as chips inserted BETWEEN lines. Empty array if no step was skipped. Do NOT name the marking guideline or the mark allocation — describe what's missing in plain language.",
         items: {
           type: 'object',
@@ -266,7 +437,7 @@ export const MATHS_CHECK_EQUIVALENCE_TOOL: Tool = {
 
 export const MATHS_STRUCTURE_WORKING_TOOL: Tool = {
   name: 'structure_maths_working',
-  description: "Convert a free-form student input (raw LaTeX-y working or prose-with-inline-math) into the canonical { math } per-line shape used by the maths feedback pipeline. Split on logical step boundaries. Do NOT correct or improve the student's work — capture exactly what they wrote.",
+  description: "Convert free-form maths work into canonical { math, reasoning } lines. Preserve both symbolic working and the student's written justification. Do not correct or improve it.",
   input_schema: {
     type: 'object',
     properties: {
@@ -278,10 +449,14 @@ export const MATHS_STRUCTURE_WORKING_TOOL: Tool = {
           properties: {
             math: {
               type: 'string',
-              description: 'The mathematical content of this line as LaTeX. If the student wrote prose around the math, extract just the math here. Empty string if this line has no math.',
+              description: 'The mathematical content of this line as LaTeX. Empty string if the step contains reasoning only.',
+            },
+            reasoning: {
+              type: 'string',
+              description: 'The student\'s own prose explanation/justification for this step, transcribed faithfully. Empty string when none was supplied.',
             },
           },
-          required: ['math'],
+          required: ['math', 'reasoning'],
         },
       },
     },
@@ -336,29 +511,62 @@ export const MATHS_AUTHORING_PARTS_TOOL: Tool = {
 
 export const MATHS_HOLISTIC_TOOL: Tool = {
   name: 'provide_maths_holistic_feedback',
-  description: 'Return holistic marker-voice feedback in three sections: what the student has done well, the single top priority, and a short list of improvements. No verb-check section — verb misreads are caught at the per-line level by the diagnostic tool.',
+  description: 'Return a compact action plan derived from the validated per-line maths diagnostic.',
   input_schema: {
     type: 'object',
+    additionalProperties: false,
     properties: {
+      revision_progress: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          is_revision: { type: 'boolean' },
+          resolved: {
+            type: 'array',
+            minItems: 0,
+            maxItems: 2,
+            items: { type: 'string', minLength: 1, maxLength: 350 },
+          },
+          still_working: {
+            type: 'array',
+            minItems: 0,
+            maxItems: 2,
+            items: { type: 'string', minLength: 1, maxLength: 350 },
+          },
+        },
+        required: ['is_revision', 'resolved', 'still_working'],
+      },
       what_youve_done_well: {
         type: 'array',
-        description: '2–4 specific, genuine strengths in the student\'s working. Each one a single sentence. Reference specific lines where relevant. NEVER mention marks or grades.',
-        items: { type: 'string' },
+        minItems: 0,
+        maxItems: 2,
+        description: 'Zero to two genuine strengths anchored to named lines. Never pad.',
+        items: { type: 'string', minLength: 1, maxLength: 350 },
       },
       top_priority: {
         type: 'string',
-        description: 'The single most important thing the student should fix first. One paragraph (2–4 sentences). Reference specific line numbers where helpful. NEVER give the answer; NEVER predict marks.',
+        minLength: 1,
+        maxLength: 800,
+        description: 'Root-cause line/gap, named rule, why it fails or matters, and a safe self-check. Never give a corrected line, new expression, value or answer.',
       },
       improvements: {
         type: 'array',
-        description: '2–4 specific improvements the student should make on this draft. Numbered, actionable. Reference specific line numbers where helpful. Each one a single sentence.',
-        items: { type: 'string' },
+        minItems: 0,
+        maxItems: 2,
+        description: 'Zero to two additional, non-overlapping issues. Never repeat the priority or its downstream consequences.',
+        items: { type: 'string', minLength: 1, maxLength: 450 },
+      },
+      self_check: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 400,
+        description: 'One question/check the student can apply to their own working without receiving new mathematical content.',
       },
       // Captured for the ProofReady skill database — pulled out server-side and
       // never shown to the student. Listed last so a truncation drops it first.
       skill_assessment: buildSkillAssessmentSchema('maths'),
     },
-    required: ['what_youve_done_well', 'top_priority', 'improvements', 'skill_assessment'],
+    required: ['revision_progress', 'what_youve_done_well', 'top_priority', 'improvements', 'self_check', 'skill_assessment'],
   },
 };
 
@@ -954,35 +1162,161 @@ export const INSIGHTS_SIGNALS_TOOL: Tool = buildInsightsSignalsTool('writing');
  */
 export const SHORT_ANSWER_FEEDBACK_TOOL: Tool = {
   name: 'provide_short_answer_feedback',
-  description: 'Return brief, warm, student-facing feedback on ONE short-answer question.',
+  description: 'Return brief evidence-grounded feedback on ONE short-answer question.',
   input_schema: {
     type: 'object',
+    additionalProperties: false,
     properties: {
-      what_youve_done_well: {
+      feedback_version: { type: 'integer', enum: [2] },
+      revision_progress: {
         type: 'object',
+        additionalProperties: false,
         properties: {
-          summary: { type: 'array', items: { type: 'string' }, description: '1–2 specific, genuine strengths.' },
+          is_revision: { type: 'boolean' },
+          resolved: {
+            type: 'array',
+            minItems: 0,
+            maxItems: 3,
+            items: { type: 'string', minLength: 1, maxLength: 280 },
+          },
+          still_working: {
+            type: 'array',
+            minItems: 0,
+            maxItems: 3,
+            items: { type: 'string', minLength: 1, maxLength: 280 },
+          },
         },
-        required: ['summary'],
+        required: ['is_revision', 'resolved', 'still_working'],
       },
-      task_verb_check: {
+      anchored_strengths: {
+        type: 'array',
+        minItems: 0,
+        maxItems: 2,
+        description: 'Zero to two genuine strengths; never pad.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            evidence_quote: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 300,
+              description: 'Exact quote copied character-for-character from the answer.',
+            },
+            why_it_works: { type: 'string', minLength: 1, maxLength: 350 },
+            keep_doing: { type: 'string', minLength: 1, maxLength: 180 },
+          },
+          required: ['evidence_quote', 'why_it_works', 'keep_doing'],
+        },
+      },
+      task_alignment: {
         type: 'object',
+        additionalProperties: false,
         properties: {
-          summary: { type: 'string', description: 'One sentence on whether the answer operates at the depth the question\'s directive verb requires.' },
+          status: {
+            type: 'string',
+            enum: ['met', 'partly_met', 'not_yet', 'not_assessable'],
+          },
+          summary: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 350,
+            description: 'Whether the answer performs every explicit part and command word, in plain student language.',
+          },
+          evidence_quote: {
+            type: 'string',
+            maxLength: 300,
+            description: 'Optional exact quote copied from the answer.',
+          },
         },
-        required: ['summary'],
+        required: ['status', 'summary'],
       },
-      improvements: {
-        type: 'object',
-        properties: {
-          summary: { type: 'array', items: { type: 'string' }, description: '1–2 short tags for what to fix.' },
-          detail: { type: 'array', items: { type: 'string' }, description: 'One concrete sentence per tag on what to do differently.' },
+      revision_actions: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 3,
+        description: 'The highest-value changes in priority order; use fewer for lower-mark questions.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            id: { type: 'string', pattern: '^A[1-3]$' },
+            priority: { type: 'integer', minimum: 1, maximum: 3 },
+            summary: { type: 'string', minLength: 1, maxLength: 180 },
+            anchor: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                kind: {
+                  type: 'string',
+                  enum: ['quote', 'missing_requirement', 'whole_response'],
+                },
+                text: { type: 'string', minLength: 1, maxLength: 350 },
+                occurrence: { type: 'integer', minimum: 1 },
+              },
+              required: ['kind', 'text'],
+            },
+            diagnosis: { type: 'string', minLength: 1, maxLength: 450 },
+            why_it_matters: { type: 'string', minLength: 1, maxLength: 350 },
+            steps: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 2,
+              items: { type: 'string', minLength: 1, maxLength: 250 },
+            },
+            self_check: { type: 'string', minLength: 1, maxLength: 250 },
+            criterion_reference: { type: 'string', maxLength: 250 },
+          },
+          required: ['id', 'priority', 'summary', 'anchor', 'diagnosis', 'why_it_matters', 'steps', 'self_check'],
         },
-        required: ['summary', 'detail'],
       },
-      top_priority: { type: 'string', description: 'The single most useful next step for this question, one sentence.' },
+      criteria_alignment: {
+        type: 'array',
+        minItems: 0,
+        maxItems: 12,
+        description: 'One concise status for each supplied C# or D# criterion. Empty only when no criteria were supplied.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            criterion_id: {
+              type: 'string',
+              pattern: '^[CD][0-9]{1,2}$',
+              description: 'Copy the stable identifier supplied with this criterion.',
+            },
+            requirement: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 300,
+              description: 'A brief plain-language restatement of this supplied criterion.',
+            },
+            status: {
+              type: 'string',
+              enum: ['met', 'partly_met', 'not_yet', 'not_assessable'],
+            },
+            evidence_quote: {
+              type: 'string',
+              maxLength: 300,
+              description: 'Optional exact quote copied from the answer.',
+            },
+            feedback: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 400,
+              description: 'One evidence-grounded reason and, if needed, a concise next move.',
+            },
+          },
+          required: ['criterion_id', 'requirement', 'status', 'feedback'],
+        },
+      },
+      submission_check: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 280,
+        description: 'One final self-check for this exact question.',
+      },
     },
-    required: ['what_youve_done_well', 'task_verb_check', 'improvements', 'top_priority'],
+    required: ['feedback_version', 'revision_progress', 'anchored_strengths', 'task_alignment', 'revision_actions', 'criteria_alignment', 'submission_check'],
   },
 };
 

@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getSupabase, verifyAuth } from '../lib/auth.js';
+import { authoritativeRole, getSupabase, verifyAuth } from '../lib/auth.js';
 import { captureError } from '../lib/sentry.js';
 import { parseRubricWithAI } from '../lib/parse-rubric-with-ai.js';
 import { withHandler } from '../lib/with-handler.js';
@@ -36,6 +36,13 @@ export default withHandler(
 
 type TaskMode = 'feedback_task' | 'marked_task' | 'quick_task';
 
+/** Teacher task capabilities must come from service-controlled app_metadata. */
+export function canManageTasks(
+  user: { app_metadata?: Record<string, unknown> | null } | null | undefined,
+): boolean {
+  return authoritativeRole(user) === 'teacher';
+}
+
 /**
  * Validate and normalise the task_mode supplied by the client.
  *
@@ -70,7 +77,10 @@ async function handleGet(req: VercelRequest, res: VercelResponse) {
     .from('classes').select('id, name, course, teacher_id').eq('id', task.class_id).maybeSingle();
   if (!cls) return res.status(404).json({ error: 'Class for this task is missing.' });
 
-  const isOwner = cls.teacher_id === user.id;
+  // Ownership alone is not an authorization role: pair it with the
+  // service-controlled app_metadata claim so a student-owned legacy row cannot
+  // unlock teacher projections.
+  const isOwner = canManageTasks(user) && cls.teacher_id === user.id;
   let isMember = false;
   if (!isOwner) {
     const { data: m } = await supabase.from('class_members')
@@ -121,7 +131,10 @@ async function handleGet(req: VercelRequest, res: VercelResponse) {
     // Multi-question exams: strip the MC answer key + scramble option order per
     // student. The key is revealed only once their submission is graded.
     if (hasQuestions) {
-      payload = studentTaskView(payload, user.id, { revealAnswerKey: isGraded });
+      payload = studentTaskView(payload, user.id, {
+        revealAnswerKey: isGraded,
+        hideCriteria: !!task.hide_criteria_from_students && !isGraded,
+      });
     }
     // Multi-part maths: strip each part's worked_solution (always) + marking
     // guideline (pre-grade) — the per-part analogue of the single-question strip.
@@ -140,6 +153,9 @@ async function handleGet(req: VercelRequest, res: VercelResponse) {
 async function handleCreate(req: VercelRequest, res: VercelResponse) {
   const user = await verifyAuth(req);
   if (!user) return res.status(401).json({ error: 'Not authenticated' });
+  if (!canManageTasks(user)) {
+    return res.status(403).json({ error: 'Teacher access is required.' });
+  }
 
   const supabase = getSupabase();
   const {
@@ -283,6 +299,9 @@ async function handleCreate(req: VercelRequest, res: VercelResponse) {
 async function handleUpdate(req: VercelRequest, res: VercelResponse) {
   const user = await verifyAuth(req);
   if (!user) return res.status(401).json({ error: 'Not authenticated' });
+  if (!canManageTasks(user)) {
+    return res.status(403).json({ error: 'Teacher access is required.' });
+  }
 
   const {
     id, course, title, instructions, question, questions, parts, task_type, total_marks, due_date,
@@ -499,6 +518,9 @@ async function handleUpdate(req: VercelRequest, res: VercelResponse) {
 async function handleDelete(req: VercelRequest, res: VercelResponse) {
   const user = await verifyAuth(req);
   if (!user) return res.status(401).json({ error: 'Not authenticated' });
+  if (!canManageTasks(user)) {
+    return res.status(403).json({ error: 'Teacher access is required.' });
+  }
   const id = String(req.body?.id || '').trim();
   if (!id) return res.status(400).json({ error: 'Task id is required.' });
 

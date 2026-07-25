@@ -91,7 +91,24 @@ export interface ToolCallResult<T> {
   attempts: number;
   stop_reason: string | null;
   usage: TokenUsage | null;
+  /** The provider and exact model that produced this result. */
+  provider: AIProvider;
+  model: string;
+  /** Present when a routed OpenAI call fell back to Anthropic. */
+  fallback_from?: AIProvider;
+  /**
+   * Bounded lineage for the failed primary call that triggered a successful
+   * fallback. Deliberately excludes error text and request content.
+   */
+  failed_primary?: {
+    provider: 'openai';
+    model: string;
+    attempts: number;
+  };
 }
+
+type FailedPrimaryLineage = NonNullable<ToolCallResult<unknown>['failed_primary']>;
+const failedCallLineage = new WeakMap<object, FailedPrimaryLineage>();
 
 export async function callTool<T = unknown>(opts: CallToolOptions): Promise<ToolCallResult<T>> {
   const provider = resolveProvider(opts);
@@ -105,7 +122,12 @@ export async function callTool<T = unknown>(opts: CallToolOptions): Promise<Tool
       `[provider-fallback] label=${opts.label || opts.tool.name} from=openai to=anthropic ` +
       `reason=${safeErrorSummary(err)}`,
     );
-    return callAnthropicTool<T>({ ...opts, provider: 'anthropic' });
+    const fallback = await callAnthropicTool<T>({ ...opts, provider: 'anthropic' });
+    return {
+      ...fallback,
+      fallback_from: 'openai',
+      failed_primary: failedPrimaryLineage(err, resolveOpenAIModel(opts)),
+    };
   }
 }
 
@@ -140,7 +162,10 @@ async function callAnthropicTool<T = unknown>(opts: CallToolOptions): Promise<To
       });
 
       const usage = extractUsage(resp);
-      logUsage(label || tool.name, model, usage);
+      const actualModel = typeof (resp as any).model === 'string'
+        ? (resp as any).model
+        : model;
+      logUsage(label || tool.name, actualModel, usage);
 
       const stopReason = (resp as any).stop_reason || null;
       const block = resp.content.find((b) => b.type === 'tool_use');
@@ -169,6 +194,8 @@ async function callAnthropicTool<T = unknown>(opts: CallToolOptions): Promise<To
         attempts: attempt,
         stop_reason: stopReason,
         usage,
+        provider: 'anthropic',
+        model: actualModel,
       };
     } catch (err: any) {
       lastErr = err;
@@ -206,10 +233,20 @@ export async function callText(opts: CallTextOptions): Promise<ToolCallResult<st
           store: false,
         });
         const usage = extractOpenAIUsage(resp);
-        logUsage(opts.label || 'text', model, usage, 'openai');
+        const actualModel = typeof (resp as any).model === 'string'
+          ? (resp as any).model
+          : model;
+        logUsage(opts.label || 'text', actualModel, usage, 'openai');
         const value = resp.output_text.trim();
         if (!value) throw new Error('Model returned empty text output');
-        return { value, attempts: attempt, stop_reason: resp.status ?? null, usage };
+        return {
+          value,
+          attempts: attempt,
+          stop_reason: resp.status ?? null,
+          usage,
+          provider: 'openai',
+          model: actualModel,
+        };
       }
 
       const resp = await (opts.client ?? getAnthropicClient()).messages.create({
@@ -219,11 +256,21 @@ export async function callText(opts: CallTextOptions): Promise<ToolCallResult<st
         messages: [{ role: 'user', content: opts.user }],
       });
       const usage = extractUsage(resp);
-      logUsage(opts.label || 'text', opts.model, usage);
+      const actualModel = typeof (resp as any).model === 'string'
+        ? (resp as any).model
+        : opts.model;
+      logUsage(opts.label || 'text', actualModel, usage);
       const block = resp.content.find((item) => item.type === 'text');
       const value = block?.type === 'text' ? block.text.trim() : '';
       if (!value) throw new Error('Model returned empty text output');
-      return { value, attempts: attempt, stop_reason: (resp as any).stop_reason ?? null, usage };
+      return {
+        value,
+        attempts: attempt,
+        stop_reason: (resp as any).stop_reason ?? null,
+        usage,
+        provider: 'anthropic',
+        model: actualModel,
+      };
     } catch (err: any) {
       lastErr = err;
       if (attempt >= totalAttempts || !isTransient(err)) break;
@@ -295,9 +342,11 @@ async function callOpenAITool<T>(opts: CallToolOptions): Promise<ToolCallResult<
   const model = resolveOpenAIModel(opts);
   const totalAttempts = retries + 1;
   let lastErr: unknown;
+  let attemptsMade = 0;
   let softFailureRetried = false;
 
   for (let attempt = 1; attempt <= totalAttempts; attempt++) {
+    attemptsMade = attempt;
     try {
       const resp = await getOpenAIClient().responses.create({
         model,
@@ -321,7 +370,10 @@ async function callOpenAITool<T>(opts: CallToolOptions): Promise<ToolCallResult<
       });
 
       const usage = extractOpenAIUsage(resp);
-      logUsage(label || tool.name, model, usage, 'openai');
+      const actualModel = typeof (resp as any).model === 'string'
+        ? (resp as any).model
+        : model;
+      logUsage(label || tool.name, actualModel, usage, 'openai');
 
       const call = resp.output.find((item: any) => item.type === 'function_call' && item.name === tool.name) as any;
       if (!call) {
@@ -345,7 +397,14 @@ async function callOpenAITool<T>(opts: CallToolOptions): Promise<ToolCallResult<
         }
       }
 
-      return { value, attempts: attempt, stop_reason: resp.status ?? null, usage };
+      return {
+        value,
+        attempts: attempt,
+        stop_reason: resp.status ?? null,
+        usage,
+        provider: 'openai',
+        model: actualModel,
+      };
     } catch (err: any) {
       lastErr = err;
       if (attempt >= totalAttempts || !isTransient(err)) break;
@@ -358,7 +417,29 @@ async function callOpenAITool<T>(opts: CallToolOptions): Promise<ToolCallResult<
       await new Promise((resolve) => setTimeout(resolve, base + jitter));
     }
   }
+  rememberFailedCall(lastErr, model, attemptsMade);
   throw lastErr;
+}
+
+function rememberFailedCall(err: unknown, model: string, attempts: number): void {
+  if ((typeof err === 'object' && err !== null) || typeof err === 'function') {
+    failedCallLineage.set(err as object, {
+      provider: 'openai',
+      model,
+      attempts: Math.max(1, attempts),
+    });
+  }
+}
+
+function failedPrimaryLineage(err: unknown, fallbackModel: string): FailedPrimaryLineage {
+  if ((typeof err === 'object' && err !== null) || typeof err === 'function') {
+    return failedCallLineage.get(err as object) ?? {
+      provider: 'openai',
+      model: fallbackModel,
+      attempts: 1,
+    };
+  }
+  return { provider: 'openai', model: fallbackModel, attempts: 1 };
 }
 
 function extractUsage(resp: any): TokenUsage {

@@ -45,12 +45,14 @@ const tool = {
 };
 
 const result = await callTool<{ answer: string }>({
-  provider: 'openai', providerModel: 'gpt-test', model: 'claude-sonnet-test',
+  provider: 'openai', providerModel: 'gpt-request-alias', model: 'claude-sonnet-test',
   max_tokens: 100, system: 'Return the result.', user: 'Test input', tool,
   requiredKeys: ['answer'], retries: 0,
 });
 
 if (result.value.answer !== 'ok') throw new Error('OpenAI function arguments were not parsed');
+if (requestBody.model !== 'gpt-request-alias') throw new Error('Requested OpenAI model alias was not sent');
+if (result.model !== 'gpt-test') throw new Error('Exact OpenAI response model was not recorded');
 if (requestBody.store !== false) throw new Error('OpenAI response storage was not disabled');
 if (requestBody.tool_choice?.name !== 'return_result') throw new Error('Tool choice was not forced');
 if (result.usage?.input_tokens !== 5) throw new Error('OpenAI input usage buckets overlap');
@@ -78,6 +80,7 @@ const anthropicClient = {
     create: async () => {
       anthropicCalls += 1;
       return ({
+      model: 'claude-sonnet-test-actual',
       content: [{ type: 'tool_use', name: 'return_result', input: { answer: 'fallback-ok' } }],
       stop_reason: 'tool_use',
       usage: { input_tokens: 8, output_tokens: 2 },
@@ -87,11 +90,24 @@ const anthropicClient = {
 } as any;
 let anthropicCalls = 0;
 const fallback = await callTool<{ answer: string }>({
-  client: anthropicClient, provider: 'openai', providerModel: 'gpt-test',
+  client: anthropicClient, provider: 'openai', providerModel: 'gpt-fallback-request-alias',
   model: 'claude-sonnet-test', max_tokens: 100, system: 'Return the result.',
   user: 'Test fallback.', tool, requiredKeys: ['answer'], retries: 0, allowFallback: true,
 });
 if (fallback.value.answer !== 'fallback-ok') throw new Error('Retryable OpenAI failure did not fall back');
+if (fallback.provider !== 'anthropic' || fallback.model !== 'claude-sonnet-test-actual' || fallback.fallback_from !== 'openai') {
+  throw new Error('Fallback provenance was not recorded');
+}
+if (
+  fallback.failed_primary?.provider !== 'openai'
+  || fallback.failed_primary.model !== 'gpt-fallback-request-alias'
+  || fallback.failed_primary.attempts !== 1
+) {
+  throw new Error('Failed-primary fallback lineage was not recorded');
+}
+if (JSON.stringify(fallback.failed_primary).includes('temporary outage')) {
+  throw new Error('Failed-primary fallback lineage exposed error text');
+}
 
 openAIStatus = 200;
 responseKind = 'refusal';

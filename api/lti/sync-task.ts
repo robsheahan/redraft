@@ -1,7 +1,11 @@
 import { withHandler } from '../../lib/with-handler.js';
+import { authoritativeRole } from '../../lib/auth.js';
 import { syncTaskToCanvas } from '../../lib/lti/line-items.js';
 
 export default withHandler({ methods: ['POST'], label: 'lti-sync-task' }, async (req, res, { user, supabase }) => {
+  if (authoritativeRole(user) !== 'teacher') {
+    return res.status(403).json({ error: 'Teacher access is required.' });
+  }
   const taskId = String(req.body?.task_id || '').trim();
   if (!taskId) return res.status(400).json({ error: 'task_id is required.' });
   const { data: task } = await supabase

@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getSupabase } from '../lib/auth.js';
+import { authoritativeRole, getSupabase } from '../lib/auth.js';
 import { postCompletionIfLinked } from '../lib/lti/ags.js';
 import { captureError } from '../lib/sentry.js';
 import { withHandler } from '../lib/with-handler.js';
@@ -7,6 +7,9 @@ import { mergeExamGrade } from '../lib/exam-submission.js';
 
 export default withHandler({ methods: ['PUT'], label: 'submission-grade' }, async (req, res, ctx) => {
   const user = ctx.user!;
+  if (authoritativeRole(user) !== 'teacher') {
+    return res.status(403).json({ error: 'Teacher access is required.' });
+  }
 
   const {
     submission_id,

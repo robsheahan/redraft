@@ -91,12 +91,12 @@
 
   <div class="qa">
     <div class="q">Won't students use it to polish their work without actually reading the feedback?</div>
-    <div class="a">ProofReady does not rewrite the student's work, suggest replacement sentences, or produce text the student can paste in. The feedback explicitly tells the student <em>what</em> needs work and <em>why</em>, not how to fix it. To polish, the student has to read, understand, and act. That's the point of formative feedback.</div>
+    <div class="a">ProofReady does not rewrite the student's work, suggest replacement sentences, or supply answers. It identifies <em>what</em> needs work and <em>why</em>, then may give a bounded process, checklist, guiding question, or self-check. The student still has to make every content decision and author the revision. That's the point of formative feedback.</div>
   </div>
 
   <div class="qa">
     <div class="q">How is this different from a writing assistant or a plagiarism tool?</div>
-    <div class="a">A writing assistant generates content; ProofReady refuses to generate content (this is hard-coded in the prompt rules). A plagiarism tool detects copying after the fact; ProofReady acts before submission to help students improve their own work. The closest analogue is what a good marking teacher does in the margin of a draft. But every student gets it, and within a minute.</div>
+    <div class="a">A writing assistant supplies prose; ProofReady refuses to generate student answer content. A plagiarism tool detects copying after the fact; ProofReady acts before submission to help students improve their own work. The closest analogue is what a good marking teacher does in the margin of a draft: diagnose, prioritise, and ask the student to do the thinking.</div>
   </div>
 
   <div class="qa">
@@ -108,7 +108,7 @@
 
   <div class="qa">
     <div class="q">AI is generally bad at English feedback. What makes yours different?</div>
-    <div class="a">Three concrete things. <strong>One:</strong> the system prompt loads English-Advanced-specific terminology with definitions and common misuses (persona vs. author, theme vs. motif, characterisation as construction not description). <strong>Two:</strong> the marker-voice layer is calibrated against NESA Notes from the Marking Centre 2021–2024 specifically for English Advanced and English Standard. <strong>Three:</strong> three independent passes (holistic feedback, criterion-by-criterion, and inline annotations on the student's actual sentences), so a generic answer can't survive all three.</div>
+    <div class="a">Four controls matter. <strong>One:</strong> the system loads course-specific terminology, definitions and common misuses. <strong>Two:</strong> it is calibrated against NESA Notes from the Marking Centre 2021–2024. <strong>Three:</strong> the complete task, directive verb and visible criteria are read with the student's draft to create one evidence map. <strong>Four:</strong> a server-side quality gate checks exact evidence, criterion coverage, specificity, cognitive load and safety before anything is saved. Those controls make generic feedback fail the pipeline; blind English-teacher review remains the release test for nuanced judgement.</div>
   </div>
 
   <div class="qa">
@@ -118,7 +118,7 @@
 
   <div class="qa">
     <div class="q">How is ProofReady different from Google Gems (or a custom GPT)?</div>
-    <div class="a">Gems are a custom system prompt wrapped around Google's general-purpose model — useful but limited to a single prompt-and-reply. Three concrete differences. <strong>One:</strong> ProofReady runs a multi-pass pipeline — holistic feedback, criterion-by-criterion assessment against the teacher's rubric, and inline annotations anchored to the student's actual sentences — that a single Gem prompt can't replicate. <strong>Two:</strong> the system prompt is loaded with NESA verb depths, the full key-word glossary, common HSC pitfalls, and marker voice calibrated against the Notes from the Marking Centre — material a teacher would have to assemble and maintain manually inside a Gem and refresh every year. <strong>Three:</strong> teacher visibility. ProofReady stores draft history per student per task, caps drafts at three, and gives the teacher a class-level synthesis across the cohort. A Gem conversation is private to the student and ephemeral — the teacher sees nothing.</div>
+    <div class="a">A Gem can be a useful custom prompt, but ProofReady is an assessed workflow around the model. <strong>One:</strong> a structured evidence map is checked server-side for exact quotes, task and criterion coverage, specificity, reading load and safety; linked annotations and revision tracking use that accepted plan. <strong>Two:</strong> NESA verb depths, course terminology, common pitfalls and Notes from the Marking Centre are maintained centrally. <strong>Three:</strong> teachers can see draft history, feedback used and cohort patterns; drafts are capped at three. A private prompt conversation does not provide those controls or records by itself.</div>
   </div>
 
   <h2>Safety &amp; wellbeing</h2>

@@ -35,12 +35,11 @@ create table if not exists public.student_skill_profile (
 create index if not exists student_skill_profile_student_idx
   on public.student_skill_profile (student_id);
 
--- RLS: students may read their own skill profile; teachers/leaders read via the
--- service-role API (scope enforced in lib/schools.ts), same posture as
--- student_profile_synthesis. Service role bypasses RLS for writes.
+-- Server-only. This rollup contains per-student diagnostic signals, including
+-- signals from marked/quick tasks whose AI pass is deliberately silent.
+-- Teachers/leaders read through scoped service-role APIs.
 alter table public.student_skill_profile enable row level security;
 
 drop policy if exists "student reads own skill profile" on public.student_skill_profile;
-create policy "student reads own skill profile"
-  on public.student_skill_profile for select
-  using (auth.uid() = student_id);
+revoke all privileges on table public.student_skill_profile from anon, authenticated;
+grant select, insert, update, delete on table public.student_skill_profile to service_role;

@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getSupabase, verifyAuth } from '../lib/auth.js';
+import { authoritativeRole, getSupabase, verifyAuth } from '../lib/auth.js';
 import { createClient } from '@supabase/supabase-js';
 import { withHandler } from '../lib/with-handler.js';
 import { getUserInfoBatch } from '../lib/user-names.js';
@@ -27,6 +27,40 @@ function generateCode(): string {
   let code = '';
   for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
   return code;
+}
+
+type StudentClassTaskState = {
+  graded_at: string | null;
+  total_mark: number | null;
+  submitted_for_marking: boolean;
+};
+
+/** Student-safe task projection shared by the route and regression tests. */
+export function studentClassTaskView(
+  task: any,
+  state: StudentClassTaskState | undefined,
+  submissionCount = 0,
+  feedbackDraftCount = 0,
+): any {
+  const { notes, lti_line_item_url, ...rest } = task;
+  const hideCriteria = !!task.hide_criteria_from_students && !state?.graded_at;
+  return {
+    ...rest,
+    criteria: hideCriteria ? null : rest.criteria,
+    criteria_text: hideCriteria ? null : rest.criteria_text,
+    my_submission_count: submissionCount,
+    my_feedback_draft_count: feedbackDraftCount,
+    my_graded_at: state?.graded_at || null,
+    my_total_mark: state?.total_mark ?? null,
+    my_submitted_for_marking: !!state?.submitted_for_marking,
+  };
+}
+
+/** Teacher capabilities must come from service-controlled app_metadata. */
+export function canManageClasses(
+  user: { app_metadata?: Record<string, unknown> | null } | null | undefined,
+): boolean {
+  return authoritativeRole(user) === 'teacher';
 }
 
 async function nameFor(supabase: any, userId: string | null | undefined): Promise<string | null> {
@@ -73,14 +107,18 @@ async function handleGet(req: VercelRequest, res: VercelResponse) {
   const idParam = (req.query.id as string || '').trim();
   const supabase = getSupabase();
 
-  if (!idParam) return listForUser(res, user.id, supabase);
+  const teacherAccess = canManageClasses(user);
+  if (!idParam) return listForUser(res, user.id, supabase, teacherAccess);
 
   // Detail mode — role-scoped
   const { data: cls, error: clsErr } = await supabase
     .from('classes').select('*').eq('id', idParam).maybeSingle();
   if (clsErr || !cls) return res.status(404).json({ error: 'Class not found' });
 
-  const isOwner = cls.teacher_id === user.id;
+  // Ownership is necessary but not sufficient for teacher capabilities. Older
+  // data may contain a class whose teacher_id belongs to a student account, so
+  // always pair ownership with the service-controlled authoritative role.
+  const isOwner = teacherAccess && cls.teacher_id === user.id;
   const { data: membership } = await supabase
     .from('class_members').select('student_id').eq('class_id', idParam).eq('student_id', user.id).maybeSingle();
   const isMember = !!membership;
@@ -88,7 +126,7 @@ async function handleGet(req: VercelRequest, res: VercelResponse) {
 
   let taskQuery = supabase
     .from('tasks')
-    .select('id, title, question, course, task_type, task_mode, completion_only, total_marks, due_date, outcomes, criteria, criteria_text, notes, published_at, created_at, lti_line_item_url')
+    .select('id, title, question, course, task_type, task_mode, completion_only, total_marks, due_date, outcomes, criteria, criteria_text, hide_criteria_from_students, notes, published_at, created_at, lti_line_item_url')
     .eq('class_id', idParam)
     .order('created_at', { ascending: false });
   if (!isOwner) taskQuery = taskQuery.not('published_at', 'is', null);
@@ -156,16 +194,13 @@ async function handleGet(req: VercelRequest, res: VercelResponse) {
       const ready_count     = stats ? stats.pending.size : 0;
       return { ...t, submitted_count, marked_count, to_mark_count, ready_count };
     }
-    const { notes, lti_line_item_url, ...rest } = t;
     const st = studentStateByTask[t.id];
-    return {
-      ...rest,
-      my_submission_count: studentSubmissionCounts[t.id] || 0,
-      my_feedback_draft_count: studentDraftCounts[t.id] || 0,
-      my_graded_at: st?.graded_at || null,
-      my_total_mark: st?.total_mark ?? null,
-      my_submitted_for_marking: !!st?.submitted_for_marking,
-    };
+    return studentClassTaskView(
+      t,
+      st,
+      studentSubmissionCounts[t.id] || 0,
+      studentDraftCounts[t.id] || 0,
+    );
   });
 
   let members: Array<{ student_id: string; student_name: string; joined_at: string }> | undefined;
@@ -198,10 +233,17 @@ async function handleGet(req: VercelRequest, res: VercelResponse) {
   });
 }
 
-async function listForUser(res: VercelResponse, userId: string, supabase: any) {
+async function listForUser(
+  res: VercelResponse,
+  userId: string,
+  supabase: any,
+  teacherAccess: boolean,
+) {
   // Owned classes + memberships are independent — fetch in parallel.
   const [ownedRes, membershipsRes] = await Promise.all([
-    supabase.from('classes').select('*').eq('teacher_id', userId).order('created_at', { ascending: false }),
+    teacherAccess
+      ? supabase.from('classes').select('*').eq('teacher_id', userId).order('created_at', { ascending: false })
+      : Promise.resolve({ data: [] as any[], error: null }),
     supabase.from('class_members').select('class_id, joined_at').eq('student_id', userId),
   ]);
   if (ownedRes.error) throw ownedRes.error;
@@ -381,6 +423,9 @@ async function handlePost(req: VercelRequest, res: VercelResponse) {
   const action = (req.body?.action as string || '').trim();
   if (action === 'join')      return studentJoin(req, res, user.id, supabase);
   if (action === 'leave')     return studentLeave(req, res, user.id, supabase);
+  if (!canManageClasses(user)) {
+    return res.status(403).json({ error: 'Teacher access is required.' });
+  }
   if (action === 'archive')   return teacherArchive(req, res, user.id, supabase, new Date().toISOString());
   if (action === 'unarchive') return teacherArchive(req, res, user.id, supabase, null);
 
@@ -447,6 +492,9 @@ async function teacherArchive(req: VercelRequest, res: VercelResponse, userId: s
 async function handleUpdate(req: VercelRequest, res: VercelResponse) {
   const user = await verifyAuth(req);
   if (!user) return res.status(401).json({ error: 'Not authenticated' });
+  if (!canManageClasses(user)) {
+    return res.status(403).json({ error: 'Teacher access is required.' });
+  }
   const { id, name, course } = req.body || {};
   if (!id) return res.status(400).json({ error: 'Class id is required.' });
 
@@ -469,6 +517,9 @@ async function handleUpdate(req: VercelRequest, res: VercelResponse) {
 async function handleDelete(req: VercelRequest, res: VercelResponse) {
   const user = await verifyAuth(req);
   if (!user) return res.status(401).json({ error: 'Not authenticated' });
+  if (!canManageClasses(user)) {
+    return res.status(403).json({ error: 'Teacher access is required.' });
+  }
   const id = String(req.body?.id || '').trim();
   if (!id) return res.status(400).json({ error: 'Class id is required.' });
 

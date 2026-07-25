@@ -23,6 +23,15 @@
 
 import type { ExamAttachment, ExamOption } from './exam-questions.js';
 
+export interface FeedbackOption extends ExamOption {
+  /**
+   * Teacher-authored explanation shown only after the student submits.
+   * For a distractor, diagnose why it is not correct; for the keyed option,
+   * explain why it fits. It is stripped from every pre-submission task view.
+   */
+  feedback: string;
+}
+
 export interface FeedbackQuestion {
   id: string;
   type: 'text' | 'multiple_choice';
@@ -30,13 +39,14 @@ export interface FeedbackQuestion {
   /** Required — shown to students, drives teacher marking + AGS, and (text only)
    *  selects the per-question feedback depth (short-answer vs extended). */
   marks: number;
-  /** text only — optional per-question rubric. When present, that question runs
-   *  the criterion-by-criterion pass against it. Raw text, parsed client-side. */
+  /** text only — optional per-question rubric. When present, every visible
+   *  criterion is covered inside the question's validated evidence map. Raw
+   *  text, parsed client-side. */
   criteria_text?: string;
   /** Optional per-question stimulus files (sources, data tables). */
   attachments: ExamAttachment[];
   /** multiple_choice only — 2–6 answer options (stable ids). */
-  options?: ExamOption[];
+  options?: FeedbackOption[];
   /** multiple_choice only — the answer key. Never sent to students pre-grading. */
   correct_option_id?: string;
 }
@@ -49,6 +59,9 @@ const MAX_MARKS = 1000;
 const MIN_OPTIONS = 2;
 const MAX_OPTIONS = 6;
 const MAX_OPTION_TEXT = 1000;
+const MAX_OPTION_FEEDBACK = 1500;
+const USELESS_OPTION_FEEDBACK =
+  /^(?:(?:(?:this|that|it|the\s+answer|your\s+answer|your\s+choice|this\s+option)\s+(?:is|was)\s+|that['’]s\s+)?(?:not\s+)?(?:correct|right|wrong|incorrect)|(?:please\s+)?try\s+again|not\s+quite|good\s+try|good\s+job|well\s+done)[.!?]*$/i;
 
 /** Coerce a client attachment list to the stored shape (mirrors exam-questions). */
 function cleanAttachments(raw: unknown): ExamAttachment[] {
@@ -117,16 +130,30 @@ export function validateFeedbackQuestions(raw: unknown): { error: string } | Val
         return { error: `Question ${n} needs between ${MIN_OPTIONS} and ${MAX_OPTIONS} options.` };
       }
       const seenOptionIds = new Set<string>();
-      const options: ExamOption[] = [];
+      const options: FeedbackOption[] = [];
       for (const o of rawOptions) {
         const oid = typeof o?.id === 'string' ? o.id.trim() : '';
         const otext = typeof o?.text === 'string' ? o.text.trim() : '';
+        const feedback = typeof o?.feedback === 'string' ? o.feedback.trim() : '';
         if (!oid) return { error: `Question ${n} has an option missing an id.` };
         if (seenOptionIds.has(oid)) return { error: `Question ${n} has a duplicate option id.` };
         if (!otext) return { error: `Question ${n} has an empty option.` };
         if (otext.length > MAX_OPTION_TEXT) return { error: `Question ${n} has an option that is too long.` };
+        if (!feedback) {
+          return { error: `Question ${n} needs feedback for every option so students learn why their choice is or is not correct.` };
+        }
+        if (USELESS_OPTION_FEEDBACK.test(feedback)) {
+          return {
+            error:
+              `Question ${n} option feedback must briefly explain why the option fits or what misconception it shows, ` +
+              `not only say correct or incorrect.`,
+          };
+        }
+        if (feedback.length > MAX_OPTION_FEEDBACK) {
+          return { error: `Question ${n} has option feedback that is too long.` };
+        }
         seenOptionIds.add(oid);
-        options.push({ id: oid, text: otext });
+        options.push({ id: oid, text: otext, feedback });
       }
       const correct = typeof q?.correct_option_id === 'string' ? q.correct_option_id.trim() : '';
       if (!correct || !seenOptionIds.has(correct)) {
@@ -152,8 +179,13 @@ export function validateFeedbackQuestions(raw: unknown): { error: string } | Val
 /** True when a task's stored `questions` array is the feedback (take-home)
  *  variant rather than the exam variant. The discriminator is task_mode: only
  *  feedback questions live on a feedback_task. */
-export function isFeedbackQuestionsTask(task: { task_mode?: string | null; questions?: unknown }): boolean {
+export function isFeedbackQuestionsTask(task: {
+  task_mode?: string | null;
+  subject_type?: string | null;
+  questions?: unknown;
+}): boolean {
   return task?.task_mode === 'feedback_task'
+    && task?.subject_type === 'essay'
     && Array.isArray(task.questions)
     && task.questions.length > 0;
 }

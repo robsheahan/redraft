@@ -557,8 +557,14 @@
       const prevVerbs = ['compare and contrast','critically analyse','critically evaluate','account for','analyse','analyze','appreciate','apply','assess','calculate','clarify','classify','compare','construct','contrast','deduce','demonstrate','describe','discuss','distinguish','evaluate','examine','explain','extract','extrapolate','identify','interpret','investigate','justify','outline','predict','propose','recommend','recount'];
       const qLow = (latest.question || currentTask.question || '').toLowerCase();
       const detectedVerb = prevVerbs.find(v => qLow.indexOf(v) !== -1) || '';
+      // marked_task/quick_task feedback is a silent Haiku insights payload for
+      // teacher analytics, never student-facing. Only an unlocked feedback_task
+      // draft may be handed to the student feedback renderer.
+      const studentVisibleFeedback = currentTask.task_mode === 'feedback_task' && !latest.submitted_for_marking
+        ? latest.feedback
+        : null;
       sessionStorage.setItem('proofready_feedback', JSON.stringify({
-        feedback: latest.feedback,
+        feedback: studentVisibleFeedback,
         draft_text: latest.draft_text || '',
         // Multi-question: pass the answer snapshot so the per-question view paints
         // fully on first render (before the background drafts/task refetch).
@@ -571,6 +577,7 @@
           task_id: currentTask.id,
           draftVersion: latest.draft_version || priorDrafts.length,
           maxDrafts: MAX_DRAFTS,
+          submittedForMarking: !!latest.submitted_for_marking,
         }
       }));
       // hide_criteria_from_students: don't seed rubric fields into
@@ -583,6 +590,8 @@
         title: currentTask.title,
         question: currentTask.question,
         questions: currentTask.questions || null,
+        task_mode: currentTask.task_mode || null,
+        subject_type: currentTask.subject_type || null,
         course: currentTask.course,
         total_marks: currentTask.total_marks || null,
         due_date: currentTask.due_date || null,

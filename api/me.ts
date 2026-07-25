@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getSupabase } from '../lib/auth.js';
+import { authoritativeRole, getSupabase } from '../lib/auth.js';
 import { withHandler } from '../lib/with-handler.js';
 
 /**
@@ -17,7 +17,11 @@ export default withHandler({ methods: ['GET'], label: 'me' }, async (req, res, {
     case 'submissions':       return returnSubmissions(req, res, user!.id);
     case 'task-drafts':       return returnTaskDrafts(req, res, user!.id);
     case 'results':           return returnResults(req, res, user!.id);
-    case 'teacher-markbook':  return returnTeacherMarkbook(req, res, user!.id);
+    case 'teacher-markbook':
+      if (authoritativeRole(user) !== 'teacher') {
+        return res.status(403).json({ error: 'Teacher access is required.' });
+      }
+      return returnTeacherMarkbook(req, res, user!.id);
     default:
       return res.status(400).json({ error: 'Unknown resource. Use ?resource=submissions|task-drafts|results|teacher-markbook' });
   }
@@ -34,7 +38,7 @@ async function returnSubmissions(_req: VercelRequest, res: VercelResponse, userI
   // own-task rows (no task to self-load from) get theirs merged in below.
   const { data, error } = await supabase
     .from('submissions')
-    .select('id, task_id, own_task_id, own_task_title, own_task_class_id, draft_version, created_at, question, course, criterion_marks, total_mark, teacher_comment, teacher_annotations, graded_at, graded_by, submitted_for_marking, working_lines, part_working, input_mode, student_attachments, answers, question_marks')
+    .select('id, task_id, own_task_id, own_task_title, own_task_class_id, own_task_criteria_text, draft_version, created_at, question, course, criterion_marks, total_mark, teacher_comment, teacher_annotations, graded_at, graded_by, submitted_for_marking, working_lines, part_working, input_mode, student_attachments, answers, question_marks')
     .eq('student_id', userId)
     .order('created_at', { ascending: false });
   if (error) return res.status(500).json({ error: error.message });
@@ -70,7 +74,11 @@ async function returnSubmissions(_req: VercelRequest, res: VercelResponse, userI
     }
   }
 
-  const enriched = (data || []).map(s => {
+  const enriched = (data || []).map((row: any) => {
+    // Dashboard rows are student-facing too. Apply the same projection as the
+    // per-task history endpoint so pre-grade MC marks and final-row silent
+    // analytics cannot be recovered from this broader list response.
+    const s = studentTaskDraftView(row);
     const t = s.task_id ? taskMap[s.task_id] : null;
     const cls = t?.class_id ? classMap[t.class_id] : null;
     return {
@@ -286,7 +294,16 @@ async function returnTaskDrafts(req: VercelRequest, res: VercelResponse, userId:
   // Multi-question exams: `answers` (the student's own work) is always safe to
   // return, but `question_marks` encodes per-question correctness (incl. MC
   // auto-marks) — strip it until the teacher has graded, so a student can't read
-  // the answer key from their own submission mid-exam.
-  const drafts = (data || []).map((d: any) => (d.graded_at ? d : { ...d, question_marks: null }));
+  // the answer key from their own submission mid-exam. Final quick/marked rows
+  // can also hold a silent analytics feedback blob. It is never student-facing,
+  // so strip it at the API boundary rather than relying on every UI consumer.
+  const drafts = (data || []).map(studentTaskDraftView);
   return res.status(200).json({ drafts });
+}
+
+export function studentTaskDraftView(row: any): any {
+  const draft = { ...row };
+  if (!draft.graded_at) draft.question_marks = null;
+  if (draft.submitted_for_marking) draft.feedback = null;
+  return draft;
 }
