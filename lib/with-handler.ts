@@ -77,7 +77,17 @@ export function withHandler(opts: HandlerOptions, body: HandlerBody) {
     }
 
     try {
-      await body(req, res, { user, supabase: getSupabase() });
+      // Public dependency-free handlers (notably /health) must not fail merely
+      // because database credentials are absent in an isolated preview. Keep
+      // the familiar context shape, but initialise Supabase only when a route
+      // actually reads ctx.supabase (including parameter destructuring).
+      const context = { user } as HandlerContext;
+      Object.defineProperty(context, 'supabase', {
+        enumerable: true,
+        configurable: false,
+        get: getSupabase,
+      });
+      await body(req, res, context);
     } catch (err) {
       captureError(err, { endpoint: opts.label ?? req.url ?? 'unknown' });
       // Generic body only — never leak err.message to the client (M3).
