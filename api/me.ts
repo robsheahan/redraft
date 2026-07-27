@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authoritativeRole, getSupabase } from '../lib/auth.js';
 import { withHandler } from '../lib/with-handler.js';
+import { taskContextPublicMeta } from '../lib/task-context.js';
 
 /**
  * "Data about the currently signed-in user" endpoint.
@@ -284,7 +285,7 @@ async function returnTaskDrafts(req: VercelRequest, res: VercelResponse, userId:
   const supabase = getSupabase();
   const { data, error } = await supabase
     .from('submissions')
-    .select('id, draft_text, feedback, draft_version, created_at, question, course, criterion_marks, total_mark, teacher_comment, teacher_annotations, graded_at, graded_by, submitted_for_marking, working_lines, part_working, input_mode, student_attachments, answers, question_marks')
+    .select('id, draft_text, feedback, draft_version, created_at, question, course, criterion_marks, total_mark, teacher_comment, teacher_annotations, graded_at, graded_by, submitted_for_marking, working_lines, part_working, input_mode, student_attachments, answers, question_marks, task_context')
     .eq('student_id', userId)
     .eq('task_id', taskId)
     .order('draft_version', { ascending: true });
@@ -305,5 +306,13 @@ export function studentTaskDraftView(row: any): any {
   const draft = { ...row };
   if (!draft.graded_at) draft.question_marks = null;
   if (draft.submitted_for_marking) draft.feedback = null;
+  if (Object.prototype.hasOwnProperty.call(draft, 'task_context')) {
+    const context = taskContextPublicMeta(draft.task_context);
+    // Return only the version marker. The full snapshot contains private
+    // criteria, guidance and checking anchors and is teacher-only.
+    draft.task_context = context
+      ? { task_version: context.taskVersion }
+      : null;
+  }
   return draft;
 }

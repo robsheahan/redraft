@@ -249,6 +249,9 @@
           student_attachments: [],
           submitted_for_marking: false,
           graded_at: null,
+          task_context: storedParsed.meta?.taskContext
+            ? { task_version: storedParsed.meta.taskContext.taskVersion }
+            : null,
         };
         const alreadyLoaded = drafts.some(d =>
           Number(d.draft_version) === Number(fallbackDraft.draft_version) && mathsFeedbackKind(d.feedback),
@@ -283,6 +286,9 @@
         title: task.title || storedParsed?.meta?.title || null,
         task_id: taskId || task.id || null,
         draftVersion: selected.draft_version,
+        taskContext: selected.task_context
+          ? { taskVersion: selected.task_context.task_version }
+          : null,
       };
       const kind = mathsFeedbackKind(selected.feedback);
       const selectedIsFinal = !!selected.submitted_for_marking;
@@ -422,6 +428,29 @@
       return html;
     }
 
+    function taskContextVersionHtml(view, meta) {
+      const selected = view && view.selectedDraft;
+      const taskId = (view && view.taskId) || (meta && meta.task_id);
+      if (!taskId) return '';
+      const rowHasContext = !!selected &&
+        Object.prototype.hasOwnProperty.call(selected, 'task_context');
+      const captured = rowHasContext
+        ? Number(selected && selected.task_context && selected.task_context.task_version)
+        : Number(meta && meta.taskContext && meta.taskContext.taskVersion);
+      if (Number.isInteger(captured) && captured > 0) {
+        return '<div class="task-meta">' +
+          (view && view.isFinalSelection ? 'Submission captured' : 'Feedback generated') +
+          ' using task version ' + e(String(captured)) + '.</div>';
+      }
+      if (
+        rowHasContext ||
+        (meta && Object.prototype.hasOwnProperty.call(meta, 'taskContext'))
+      ) {
+        return '<div class="task-meta">Legacy feedback — task context was not recorded.</div>';
+      }
+      return '';
+    }
+
     async function submitLatestForMarking() {
       const view = activeView;
       const latest = view?.latestFeedbackDraft;
@@ -492,6 +521,7 @@
       if (courseName && courseName !== title) html += '<div class="task-meta">' + e(courseName) + '</div>';
       const question = view?.selectedDraft?.question || meta.question || task.question || '';
       if (question) html += '<div class="task-question" id="taskQuestion">' + e(question) + '</div>';
+      html += taskContextVersionHtml(view, meta);
       html += '</div>';
       html += renderDraftNavigation(view);
       html += renderWorkflowCard(view);
@@ -657,6 +687,7 @@
       if (courseName && courseName !== title) html += '<div class="task-meta">' + e(courseName) + '</div>';
       const stem = view?.selectedDraft?.question || meta.question || task.question || '';
       if (stem) html += '<div class="task-question" id="taskQuestion">' + e(stem) + '</div>';
+      html += taskContextVersionHtml(view, meta);
       html += '</div>';
       html += renderDraftNavigation(view);
       html += renderWorkflowCard(view);

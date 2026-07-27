@@ -33,6 +33,8 @@ export async function generateInsightsSignals(opts: {
   // Which skill family to assess against. Maths working → M1–M6; everything
   // else → writing W1–W7. Defaults to writing for back-compat.
   family?: SkillFamily;
+  /** Descriptor-backed curriculum context. Never a standalone requirement source. */
+  outcomes?: string | null;
 }): Promise<InsightsSignals> {
   const client = process.env.ANTHROPIC_API_KEY
     ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 0 })

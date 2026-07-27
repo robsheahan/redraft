@@ -14,6 +14,61 @@ import { buildSkillAssessmentSchema, type SkillFamily } from '../data/skill-taxo
 
 type Tool = Anthropic.Messages.Tool;
 
+/**
+ * Private audit trail emitted by the feedback model and stripped before the
+ * student response is returned. It lets the teacher see whether scoped
+ * guidance/outcomes affected the diagnosis without exposing private text.
+ */
+const TEACHER_TRACE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    guidance: {
+      type: 'array',
+      minItems: 0,
+      maxItems: 20,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          guidance_id: { type: 'string', pattern: '^G[0-9]{1,2}$' },
+          status: {
+            type: 'string',
+            enum: ['applied', 'not_observed', 'ignored_conflict', 'out_of_scope'],
+          },
+          action_id: { type: 'string', pattern: '^A[1-3]$' },
+          reason: { type: 'string', minLength: 1, maxLength: 240 },
+        },
+        required: ['guidance_id', 'status'],
+      },
+    },
+    outcomes: {
+      type: 'array',
+      minItems: 0,
+      maxItems: 12,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          outcome_id: { type: 'string', pattern: '^O[0-9]{1,2}$' },
+          task_relevance: {
+            type: 'string',
+            enum: ['direct', 'partial', 'not_operationalised'],
+          },
+          status: {
+            type: 'string',
+            enum: ['met', 'partly_met', 'not_yet', 'not_assessable'],
+          },
+          evidence_quote: { type: 'string', maxLength: 400 },
+          note: { type: 'string', minLength: 1, maxLength: 350 },
+        },
+        required: ['outcome_id', 'task_relevance', 'status'],
+      },
+    },
+  },
+  required: ['guidance', 'outcomes'],
+} as const;
+
 export const HOLISTIC_FEEDBACK_TOOL: Tool = {
   name: 'provide_feedback',
   description:
@@ -234,6 +289,11 @@ export const HOLISTIC_FEEDBACK_TOOL: Tool = {
         maxLength: 400,
         description: 'One final task-specific self-check that does not reveal or write the answer.',
       },
+      teacher_trace: {
+        ...TEACHER_TRACE_SCHEMA,
+        description:
+          'Private audit metadata. Record how supplied G# guidance and O# outcomes affected the diagnosis. Never copy private guidance text here.',
+      },
       // Captured for the ProofReady skill database — pulled out server-side and
       // never shown to the student. Listed last so a max_tokens truncation
       // drops it before any student-facing field.
@@ -248,6 +308,7 @@ export const HOLISTIC_FEEDBACK_TOOL: Tool = {
       'criteria_alignment',
       'overall',
       'submission_check',
+      'teacher_trace',
       'skill_assessment',
     ],
   },
@@ -396,7 +457,7 @@ export const MATHS_PER_LINE_DIAGNOSTIC_TOOL: Tool = {
       step_gaps: {
         type: 'array',
         maxItems: 61,
-        description: "Mark-bearing steps from the marking guideline that the student SKIPPED, expressed as chips inserted BETWEEN lines. Empty array if no step was skipped. Do NOT name the marking guideline or the mark allocation — describe what's missing in plain language.",
+        description: "Steps the student skipped that are independently required by the visible question or by mathematical completeness of the student's own method, expressed as chips inserted BETWEEN lines. A private marking guideline may help check an omission but cannot create a requirement or force its preferred method. Empty array if no supported step was skipped. Do NOT name the marking guideline or mark allocation.",
         items: {
           type: 'object',
           properties: {
@@ -413,8 +474,13 @@ export const MATHS_PER_LINE_DIAGNOSTIC_TOOL: Tool = {
           required: ['after_line_index', 'comment'],
         },
       },
+      teacher_trace: {
+        ...TEACHER_TRACE_SCHEMA,
+        description:
+          'Private audit metadata. Record how supplied G# guidance and O# outcomes affected diagnosis. Never copy private guidance text here.',
+      },
     },
-    required: ['line_annotations', 'step_gaps'],
+    required: ['line_annotations', 'step_gaps', 'teacher_trace'],
   },
 };
 
@@ -584,14 +650,28 @@ export const RUBRIC_PARSE_TOOL: Tool = {
       },
       bands: {
         type: 'array',
+        minItems: 1,
+        maxItems: 12,
         description: "Populated only when format='band'. One entry per band, highest range first.",
         items: {
           type: 'object',
+          additionalProperties: false,
           properties: {
-            range: { type: 'string', description: 'Mark range as written, e.g. "17–20" or "21-25 marks"' },
+            range: { type: 'string', minLength: 1, maxLength: 40, description: 'Mark range as written, e.g. "17–20" or "21-25 marks". Marks only: do not include a band letter or performance label.' },
+            letter: {
+              type: 'string',
+              maxLength: 20,
+              description: 'Optional author-supplied band/grade letter exactly as written (for example "A"). Empty if none.',
+            },
+            label: {
+              type: 'string',
+              maxLength: 100,
+              description: 'Optional author-supplied performance-level label exactly as written (for example "Highly Developed"). Empty if none.',
+            },
             criteria: {
               type: 'array',
-              items: { type: 'string' },
+              maxItems: 12,
+              items: { type: 'string', minLength: 1, maxLength: 1500 },
               description: 'Descriptor points for this band — ONE point per array entry. If the band descriptor contains multiple distinct sentences/clauses (e.g. one about analysis, one about evidence, one about communication), split them into separate entries. The renderer shows each entry as its own bullet, so multiple distinct points must be separate entries even if the teacher wrote them as a continuous paragraph. Only return a single entry if the descriptor is genuinely one indivisible point. Preserve the teacher\'s wording verbatim.',
             },
           },
@@ -600,15 +680,24 @@ export const RUBRIC_PARSE_TOOL: Tool = {
       },
       criteria: {
         type: 'array',
+        minItems: 1,
+        maxItems: 12,
         description: "Populated only when format='criterion'. Preserve the teacher's order.",
         items: {
           type: 'object',
+          additionalProperties: false,
           properties: {
-            name: { type: 'string', description: 'Criterion name as written (e.g. "Knowledge and understanding")' },
-            range: { type: 'string', description: 'Marks allocation, e.g. "3" or "3-5". Empty string if not specified.' },
+            id: {
+              type: 'string',
+              maxLength: 30,
+              description: 'An explicit criterion ID exactly as written (for example "C1"). Empty if the source has no ID; never invent one.',
+            },
+            name: { type: 'string', minLength: 1, maxLength: 300, description: 'Criterion name exactly as written (e.g. "Knowledge and understanding")' },
+            range: { type: 'string', maxLength: 40, description: 'Marks allocation, e.g. "3" or "3-5". Empty string if not specified.' },
             details: {
               type: 'array',
-              items: { type: 'string' },
+              maxItems: 12,
+              items: { type: 'string', minLength: 1, maxLength: 1500 },
               description: 'Bullet points or detail sentences for this criterion (empty array if none).',
             },
           },
@@ -1315,8 +1404,13 @@ export const SHORT_ANSWER_FEEDBACK_TOOL: Tool = {
         maxLength: 280,
         description: 'One final self-check for this exact question.',
       },
+      teacher_trace: {
+        ...TEACHER_TRACE_SCHEMA,
+        description:
+          'Private audit metadata. Record how supplied G# guidance and O# outcomes affected the diagnosis. Never copy private guidance text here.',
+      },
     },
-    required: ['feedback_version', 'revision_progress', 'anchored_strengths', 'task_alignment', 'revision_actions', 'criteria_alignment', 'submission_check'],
+    required: ['feedback_version', 'revision_progress', 'anchored_strengths', 'task_alignment', 'revision_actions', 'criteria_alignment', 'submission_check', 'teacher_trace'],
   },
 };
 

@@ -164,17 +164,60 @@
         task.class = taskData.class || null;
         document.getElementById('backLink').href = 'task-detail.html?id=' + encodeURIComponent(task.id);
 
-        // Wrong subject — bounce back to the essay marking page.
-        if (task.subject_type !== 'maths') {
-          window.location.href = 'mark-submission.html?task_id=' + encodeURIComponent(taskId) + '&submission_id=' + encodeURIComponent(submissionId);
-          return;
-        }
-
         if (!tsRes.ok) { container.innerHTML = '<div class="error">Could not load submissions for this task.</div>'; return; }
         const tsData = await tsRes.json();
         const row = (tsData.submissions || []).find(s => s.id === submissionId);
         if (!row) { container.innerHTML = '<div class="error">Submission not found in this task.</div>'; return; }
+        const recordedContext = row.task_context;
+        const hasRecordedContext = recordedContext !== null && recordedContext !== undefined;
+        if (hasRecordedContext && (
+          typeof recordedContext !== 'object'
+          || Array.isArray(recordedContext)
+          || recordedContext.schema_version !== 1
+        )) {
+          container.innerHTML = '<div class="error">This submission has an unsupported recorded task context. Marking cannot continue safely.</div>';
+          return;
+        }
+
+        // Route by the immutable submission snapshot. Only submissions created
+        // before task-context capture existed may fall back to the live task.
+        const captured = hasRecordedContext ? recordedContext : null;
+        const submissionSubjectType = captured
+          ? captured.subject_type
+          : (task.subject_type === 'maths' ? 'maths' : 'essay');
+        if (submissionSubjectType !== 'essay' && submissionSubjectType !== 'maths') {
+          container.innerHTML = '<div class="error">The recorded task context has no recognised subject type. Marking cannot continue safely.</div>';
+          return;
+        }
+        if (submissionSubjectType !== 'maths') {
+          window.location.replace('mark-submission.html' + window.location.search + window.location.hash);
+          return;
+        }
+
         submission = row;
+        const liveVersionValue = Number(task.task_version);
+        const liveVersion = Number.isInteger(liveVersionValue) && liveVersionValue > 0
+          ? liveVersionValue : null;
+        task.live_task_version = liveVersion;
+        task.context_is_legacy = !hasRecordedContext;
+        if (captured) {
+          const capturedVersionValue = Number(captured.task_version);
+          const capturedVersion = Number.isInteger(capturedVersionValue) && capturedVersionValue > 0
+            ? capturedVersionValue : null;
+          [
+            'title', 'instructions', 'question', 'questions', 'parts', 'course',
+            'task_type', 'task_mode', 'subject_type', 'completion_only', 'total_marks', 'outcomes',
+            'criteria_text', 'criteria_structured', 'marking_guideline',
+            'due_date', 'time_limit_minutes',
+          ].forEach(key => {
+            if (Object.prototype.hasOwnProperty.call(captured, key)) task[key] = captured[key];
+          });
+          if (capturedVersion !== null) task.task_version = capturedVersion;
+          task.context_version_missing = capturedVersion === null;
+          task.context_is_historical = capturedVersion !== null
+            && liveVersion !== null
+            && capturedVersion !== liveVersion;
+        }
         window.__allSubmissions = tsData.submissions || [];
         // Lesson Builder: the support this student was given (context for marking).
         studentActivity = (tsData.activities || []).find(a => a.student_id === row.student_id) || null;
@@ -200,6 +243,21 @@
       return '<span class="badge badge-late">' + days + ' day' + (days === 1 ? '' : 's') + ' late</span>';
     }
 
+    function taskContextNotice() {
+      if (task.context_is_legacy) {
+        return '<div class="exam-note"><strong>Legacy — context not recorded.</strong> This submission predates task-context snapshots, so marking uses the current task details.</div>';
+      }
+      if (task.context_version_missing) {
+        return '<div class="exam-note"><strong>Captured task context — version not recorded.</strong> Marking uses the stored task details for this submission.</div>';
+      }
+      if (task.context_is_historical) {
+        return '<div class="exam-note"><strong>Historical task version.</strong> This submission is being marked against version '
+          + e(String(task.task_version)) + '; the task is now version ' + e(String(task.live_task_version))
+          + '. Existing feedback is not recalculated after a task edit.</div>';
+      }
+      return '';
+    }
+
     function render(studentName) {
       const container = document.getElementById('content');
       const total = task.total_marks ?? '';
@@ -212,6 +270,7 @@
       if (task.title) meta.push(e(task.title));
       if (task.class && task.class.name) meta.push(e(task.class.name));
       html += '<div class="task-meta">' + meta.join(' · ') + '</div>';
+      html += taskContextNotice();
 
       html += '<div class="student-strip">';
       html += '<span class="student-name">' + e(studentName) + '</span>';

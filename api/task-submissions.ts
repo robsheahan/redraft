@@ -54,8 +54,18 @@ export default withHandler({ methods: ['GET'], label: 'task-submissions' }, asyn
       .from('class_members').select('student_id').eq('class_id', task.class_id);
     memberIds = (members || []).map((m: any) => m.student_id).filter(Boolean);
     const { data: actRows } = await supabase
-      .from('task_activities').select('student_id, is_differentiated, activity').eq('task_id', taskId);
-    (actRows || []).forEach((a: any) => { actByStudent[a.student_id] = a; });
+      .from('task_activities')
+      .select('student_id, is_differentiated, activity, task_version')
+      .eq('task_id', taskId);
+    const currentTaskVersion = Number(task.task_version) || 1;
+    (actRows || []).forEach((a: any) => {
+      // An edit invalidates differentiated scaffolding just as it invalidates
+      // cached class feedback. The student's next open will generate and lock a
+      // fresh variant for the new task version.
+      if ((Number(a.task_version) || 1) === currentTaskVersion) {
+        actByStudent[a.student_id] = a;
+      }
+    });
   }
 
   const subStudentIds = (submissions || []).map(s => s.student_id).filter(Boolean) as string[];
@@ -79,8 +89,9 @@ export default withHandler({ methods: ['GET'], label: 'task-submissions' }, asyn
       }).sort((x, y) => x.student_name.localeCompare(y.student_name))
     : null;
 
-  // "started" gates in-place task editing: a student has begun working (a
-  // submission OR an in-progress autosaved draft) → the task's content locks.
+  // "started" warns the teacher before an in-place edit: a student has begun
+  // working (a submission OR an in-progress autosaved draft). Editing remains
+  // available, but saving requires explicit confirmation.
   let started = (submissions || []).length > 0;
   if (!started) {
     const { count } = await supabase

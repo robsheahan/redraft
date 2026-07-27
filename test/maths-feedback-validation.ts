@@ -19,6 +19,10 @@ import {
   buildMathsHolisticSystem,
   buildMathsPerLineDiagnosticSystem,
 } from '../prompts/maths-system.js';
+import {
+  buildUnobservedTeacherTrace,
+  validateTeacherTraceContract,
+} from '../lib/feedback-trace.js';
 
 function diagnostic(overrides: Record<string, unknown> = {}) {
   return {
@@ -917,6 +921,84 @@ const stageSixDiagnostic = buildMathsPerLineDiagnosticSystem('Mathematics Advanc
 assert.match(stageSixDiagnostic, /indefinite integral needs an arbitrary constant/i);
 assert.doesNotMatch(stageSixDiagnostic, /Integration without "\+C" loses a mark/);
 assert.match(buildMathsHolisticSystem('Mathematics', null), /neutral secondary-school/i);
+assert.match(
+  stageSixDiagnostic,
+  /private marking guideline or teacher anchor is a checking aid, not a new student requirement/i,
+);
+
+const traceContract = {
+  guidanceIds: ['G1', 'G2'],
+  outOfScopeGuidanceIds: ['G2'],
+  unavailableAppliedGuidanceIds: ['G1', 'G2'],
+  outcomeIds: ['O1'],
+  draft: 'Line 1: x = 4',
+  privateText: 'Use the concealed quadratic shortcut.',
+  visibleText: 'Solve for x.\nLine 1: x = 4',
+};
+assert.equal(validateTeacherTraceContract({
+  guidance: [
+    { guidance_id: 'G1', status: 'not_observed' },
+    { guidance_id: 'G2', status: 'out_of_scope' },
+  ],
+  outcomes: [{
+    outcome_id: 'O1',
+    task_relevance: 'direct',
+    status: 'met',
+    evidence_quote: 'x = 4',
+  }],
+}, traceContract).ok, true);
+assert.equal(validateTeacherTraceContract({
+  guidance: [
+    { guidance_id: 'G1', status: 'applied' },
+    { guidance_id: 'G2', status: 'out_of_scope' },
+  ],
+  outcomes: [{
+    outcome_id: 'O1',
+    task_relevance: 'direct',
+    status: 'met',
+    evidence_quote: 'x = 4',
+  }],
+}, traceContract).ok, false, 'unsupported guidance cannot be traced as applied');
+assert.equal(validateTeacherTraceContract({
+  guidance: [{ guidance_id: 'G1', status: 'not_observed' }],
+  outcomes: [],
+}, traceContract).ok, false, 'a partial maths trace must be rejected');
+assert.equal(validateTeacherTraceContract({
+  guidance: [
+    {
+      guidance_id: 'G1',
+      status: 'not_observed',
+      reason: 'The concealed quadratic shortcut was not used.',
+    },
+    { guidance_id: 'G2', status: 'out_of_scope' },
+  ],
+  outcomes: [{
+    outcome_id: 'O1',
+    task_relevance: 'direct',
+    status: 'met',
+    evidence_quote: 'x = 4',
+  }],
+}, traceContract).ok, false, 'maths trace reasons must not replay private guidance');
+assert.deepEqual(buildUnobservedTeacherTrace({
+  guidanceReferences: [
+    { guidanceId: 'G1', inScope: true },
+    { guidanceId: 'G2', inScope: false },
+    { guidanceId: 'G3', inScope: true },
+  ],
+  ignoredGuidanceIds: ['G3'],
+  outcomeIds: ['O1'],
+}), {
+  guidance: [
+    { guidance_id: 'G1', status: 'not_observed' },
+    { guidance_id: 'G2', status: 'out_of_scope' },
+    { guidance_id: 'G3', status: 'ignored_conflict' },
+  ],
+  outcomes: [{
+    outcome_id: 'O1',
+    task_relevance: 'partial',
+    status: 'not_assessable',
+  }],
+});
 
 // Integration: a malformed tool call must be returned to the bounded loop as
 // an errored tool result, then replaced rather than accepted.

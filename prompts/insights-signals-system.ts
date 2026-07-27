@@ -18,6 +18,7 @@ export function buildInsightsSignalsPrompt(opts: {
   question: string;
   draft: string;
   family?: SkillFamily;
+  outcomes?: string | null;
 }): { system: string; user: string } {
   const isMaths = opts.family === 'maths';
   const subjectLabel = opts.course
@@ -40,6 +41,7 @@ export function buildInsightsSignalsPrompt(opts: {
     `- task_verb_check: one sentence on whether the working shows the reasoning/justification the task expects (e.g. a "Show that" needs each step justified).`,
     `- Do NOT predict marks or bands.`,
     `- Do NOT rewrite or complete the student's working.`,
+    `- Syllabus outcomes are curriculum context only. Do not treat an outcome as a task requirement unless the task itself operationalises it.`,
     `- If the working is very short or off-task, name that honestly rather than fabricating.`,
     ``,
     SKILL_RATING_GUIDANCE,
@@ -57,14 +59,20 @@ export function buildInsightsSignalsPrompt(opts: {
     `- Use NESA marker vocabulary where it sharpens the point.`,
     `- Do NOT predict marks or bands.`,
     `- Do NOT rewrite the student's content.`,
+    `- Syllabus outcomes are curriculum context only. Do not treat an outcome as a task requirement unless the task itself operationalises it.`,
     `- If the draft is very short or off-topic, name that pattern honestly rather than fabricating themes.`,
     ``,
     SKILL_RATING_GUIDANCE,
   ].join('\n');
 
+  const outcomes = opts.outcomes && opts.outcomes.trim()
+    ? `\n\nSyllabus outcomes (bounded curriculum context; not a requirement source):\n${wrapUntrusted('syllabus_outcomes', opts.outcomes)}`
+    : '';
   const user =
     `Task question:\n${opts.question}\n\n` +
-    `${isMaths ? 'Student working' : 'Student draft'}:\n${wrapUntrusted(isMaths ? 'student_working' : 'student_draft', opts.draft)}\n\n` +
+    `${isMaths ? 'Student working' : 'Student draft'}:\n${wrapUntrusted(isMaths ? 'student_working' : 'student_draft', opts.draft)}` +
+    outcomes +
+    `\n\n` +
     `Produce the insights signals via the tool now.`;
 
   return { system, user };

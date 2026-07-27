@@ -17,16 +17,20 @@ export function formatStructuredRubricForFeedback(
   if (!rubric || (rubric.format !== 'band' && rubric.format !== 'criterion')) return null;
 
   if (rubric.format === 'criterion') {
-    const criteria = Array.isArray(rubric.criteria) ? rubric.criteria : [];
+    const criteria = Array.isArray(rubric.criteria) ? rubric.criteria.slice(0, 12) : [];
     const lines = criteria
       .map((criterion, index) => {
         const name = clean(criterion?.name);
         const details = Array.isArray(criterion?.details)
-          ? criterion.details.map(clean).filter(Boolean)
+          ? criterion.details.slice(0, 12).map(clean).filter(Boolean)
           : [];
         if (!name && !details.length) return '';
+        const suppliedId = clean(criterion?.id);
+        const id = /^C\d{1,2}$/i.test(suppliedId)
+          ? suppliedId.toUpperCase()
+          : `C${index + 1}`;
         return [
-          `C${index + 1}. ${name || `Criterion ${index + 1}`}`,
+          `${id}. ${name || `Criterion ${index + 1}`}`,
           ...details.map((detail) => `   - ${detail}`),
         ].join('\n');
       })
@@ -36,11 +40,11 @@ export function formatStructuredRubricForFeedback(
       : null;
   }
 
-  const bands = Array.isArray(rubric.bands) ? rubric.bands : [];
+  const bands = Array.isArray(rubric.bands) ? rubric.bands.slice(0, 12) : [];
   const strongest = bands.find((band) =>
     Array.isArray(band?.criteria) && band.criteria.some((item) => clean(item)),
   );
-  const descriptors = strongest?.criteria?.map(clean).filter(Boolean) || [];
+  const descriptors = strongest?.criteria?.slice(0, 12).map(clean).filter(Boolean) || [];
   if (!descriptors.length) return null;
   return {
     kind: 'band',
@@ -70,7 +74,9 @@ export function addStableCriterionIds(
   const existing = Array.from(source.matchAll(/^\s*([CD]\d{1,2})\.\s+/gmi))
     .map((match) => match[1].toUpperCase());
   if (existing.length) {
-    return { text: source, ids: Array.from(new Set(existing)) };
+    const unique = Array.from(new Set(existing));
+    if (existing.length !== unique.length || unique.length > 12) return null;
+    return { text: source, ids: unique };
   }
 
   if (kind === 'band') {
@@ -81,9 +87,34 @@ export function addStableCriterionIds(
   }
 
   const lines = source.split(/\r?\n/).map(clean).filter(Boolean);
-  const criteria = lines.length ? lines : [source];
+  const hasHeaderWithContinuation = lines.some((line, index) =>
+    !/^[-*•]\s+/.test(line) && /^[-*•]\s+/.test(lines[index + 1] || ''),
+  );
+  const criteria: string[] = [];
+  if (hasHeaderWithContinuation) {
+    let current = '';
+    for (const line of lines) {
+      if (/^[-*•]\s+/.test(line)) {
+        const continuation = line.replace(/^[-*•]\s+/, '').trim();
+        if (current && continuation) current += `\n   - ${continuation}`;
+        else if (continuation) current = continuation;
+        continue;
+      }
+      if (current) criteria.push(current);
+      current = line.replace(
+        /^(?:(?:criterion|criteria)\s*)?\d{1,2}\s*[\).:\-]\s*/i,
+        '',
+      ).trim();
+    }
+    if (current) criteria.push(current);
+  } else {
+    criteria.push(...(lines.length
+      ? lines.map((line) => line.replace(/^[-*•]\s+/, '').trim()).filter(Boolean)
+      : [source]));
+  }
+  if (!criteria.length || criteria.length > 12) return null;
   return {
-    text: criteria.map((line, index) => `C${index + 1}. ${line}`).join('\n'),
+    text: criteria.map((criterion, index) => `C${index + 1}. ${criterion}`).join('\n'),
     ids: criteria.map((_, index) => `C${index + 1}`),
   };
 }

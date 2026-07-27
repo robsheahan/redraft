@@ -1,6 +1,14 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { callText } from '../lib/anthropic-tool-call.js';
+import { callTool } from '../lib/anthropic-tool-call.js';
 import { getSupabase, authoritativeRole } from '../lib/auth.js';
+import {
+  CRITERIA_GENERATION_TOOL,
+  buildCriteriaSystemPrompt,
+  buildCriteriaUserPrompt,
+  inferCriteriaKind,
+  validateCriteriaGenerationInput,
+  validateGeneratedCriteria,
+} from '../lib/criteria-generation.js';
 import { checkAndLogRateLimit } from '../lib/rate-limit.js';
 import { captureError } from '../lib/sentry.js';
 import { getDisciplineForCourse } from '../data/nesa-courses.js';
@@ -10,26 +18,15 @@ const MODEL = 'claude-sonnet-5';
 
 export default withHandler({ methods: ['POST'], label: 'generate-criteria' }, async (req, res, ctx) => {
   const user = ctx.user!;
-  // Teacher-only: students could otherwise generate a NESA-style marking view
-  // of their own question — a soft bypass of "students never see the criteria".
+  // Teacher-only: students could otherwise generate a marking view of their
+  // own question — a soft bypass of "students never see the criteria".
   if (authoritativeRole(user) !== 'teacher') {
     return res.status(403).json({ error: 'Only teachers can generate marking criteria.' });
   }
 
-  const { title, question, course, total_marks, outcomes } = (req.body || {}) as {
-    title?: string;
-    question?: string;
-    course?: string;
-    total_marks?: number | string;
-    outcomes?: string[];
-  };
-
-  if (!title || !String(title).trim()) return res.status(400).json({ error: 'Title is required.' });
-  if (!question || !String(question).trim()) return res.status(400).json({ error: 'Task question is required.' });
-  const totalMarks = Number(total_marks);
-  if (!Number.isFinite(totalMarks) || totalMarks < 1 || totalMarks > 100) {
-    return res.status(400).json({ error: 'Total marks must be between 1 and 100.' });
-  }
+  const inputResult = validateCriteriaGenerationInput(req.body);
+  if (!inputResult.ok) return res.status(400).json({ error: inputResult.error });
+  const input = inputResult.value;
 
   // Rate limit — teacher action, generous cap.
   const supabase = getSupabase();
@@ -43,133 +40,81 @@ export default withHandler({ methods: ['POST'], label: 'generate-criteria' }, as
     return res.status(429).json({ error: rateLimit.reason || 'Rate limit exceeded. Please try again later.' });
   }
 
-  const discipline = course ? getDisciplineForCourse(course) : null;
-
-  const systemPrompt = buildSystemPrompt({
-    course: course || null,
+  const kind = inferCriteriaKind(input.totalMarks, input.question);
+  const discipline = input.course ? getDisciplineForCourse(input.course) : null;
+  const systemPrompt = buildCriteriaSystemPrompt({
+    course: input.course,
     discipline,
-    totalMarks,
+    totalMarks: input.totalMarks,
+    kind,
   });
-
-  const userPrompt = buildUserPrompt({
-    title: String(title).trim(),
-    question: String(question).trim(),
-    course: course || null,
-    totalMarks,
-    outcomes: Array.isArray(outcomes) ? outcomes.filter(o => typeof o === 'string' && o.trim()) : [],
-  });
+  const baseUserPrompt = buildCriteriaUserPrompt(input, kind);
 
   const client = process.env.ANTHROPIC_API_KEY
     ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 0 })
     : undefined;
 
   try {
-    const result = await callText({
-      client,
-      model: MODEL,
-      max_tokens: 1500,
-      system: systemPrompt,
-      user: userPrompt,
-      label: 'criteria:generate',
-    });
-    const text = result.value;
-    if (!text) return res.status(500).json({ error: 'No criteria returned.' });
+    let lastValidationError: Error | null = null;
 
-    return res.status(200).json({ criteria_text: text });
+    // A forced tool schema prevents most drift. One bounded regeneration
+    // handles semantically invalid allocations (for example, criteria that
+    // total 11 marks for a 10-mark task) without ever returning them to a
+    // teacher.
+    for (let generationAttempt = 1; generationAttempt <= 2; generationAttempt++) {
+      const userPrompt = generationAttempt === 1
+        ? baseUserPrompt
+        : [
+            baseUserPrompt,
+            '',
+            'Your previous structured result failed server validation.',
+            `Validation issue: ${lastValidationError?.message || 'invalid criteria structure'}.`,
+            'Return a fresh complete result that corrects the issue. Do not explain the correction.',
+          ].join('\n');
+      const result = await callTool({
+        client,
+        model: MODEL,
+        max_tokens: 2600,
+        system: systemPrompt,
+        user: userPrompt,
+        tool: CRITERIA_GENERATION_TOOL,
+        requiredKeys: ['schema_version', 'rubric_kind', 'task_requirements', 'criteria'],
+        label: generationAttempt === 1 ? 'criteria:generate' : 'criteria:generate-repair',
+      });
+
+      try {
+        const validated = validateGeneratedCriteria(
+          result.value,
+          kind,
+          input.totalMarks,
+          input.outcomes,
+          input.question,
+        );
+        return res.status(200).json({
+          criteria_text: validated.criteria_text,
+          criteria_structured: validated.criteria_structured,
+          rubric_kind: validated.rubric_kind,
+          criteria_generation: {
+            schema_version: validated.schema_version,
+            rubric_kind: validated.rubric_kind,
+            task_requirements: validated.task_requirements,
+            criteria: validated.criteria,
+          },
+          generation_meta: {
+            source: 'generated',
+            total_marks: input.totalMarks,
+          },
+        });
+      } catch (err) {
+        lastValidationError = err instanceof Error ? err : new Error(String(err));
+      }
+    }
+
+    throw lastValidationError || new Error('Generated criteria failed validation');
   } catch (err: any) {
     captureError(err, { stage: 'generate-criteria', user_id: user.id });
-    return res.status(500).json({ error: 'Failed to generate criteria. Please try again.' });
+    return res.status(502).json({
+      error: 'The generated criteria did not pass the quality checks. Please try again.',
+    });
   }
 });
-
-function buildSystemPrompt(opts: {
-  course: string | null;
-  discipline: string | null;
-  totalMarks: number;
-}): string {
-  const courseLine = opts.course ? `Course: ${opts.course}` : '';
-  const disciplineLine = opts.discipline ? `Discipline: ${opts.discipline}` : '';
-  return [
-    `You are an experienced NSW NESA-trained marker producing a marking rubric for a classroom assessment task. Your rubrics follow the conventions used in NESA HSC Notes from the Marking Centre.`,
-    courseLine,
-    disciplineLine,
-    `Total marks for this task: ${opts.totalMarks}`,
-    ``,
-    `Produce a single A–E band rubric for the whole task, following NESA's Common Grade Scale.`,
-    ``,
-    `Format requirements (strict):`,
-    `- Exactly five bands in this order: A, B, C, D, E.`,
-    `- Band labels follow NESA's Common Grade Scale and are FIXED:`,
-    `    A = Outstanding`,
-    `    B = High`,
-    `    C = Sound`,
-    `    D = Basic`,
-    `    E = Elementary`,
-    `- Mark ranges follow the Common Grade Scale percentage breakdown of the total marks (${opts.totalMarks}):`,
-    `    A: 90%–100% of total`,
-    `    B: 75%–89% of total`,
-    `    C: 50%–74% of total`,
-    `    D: 20%–49% of total`,
-    `    E:  0%–19% of total`,
-    `  Compute integer band boundaries as: band_low = ceil(percentage × total). Bands must be contiguous (no gaps, no overlap). The top of A is always ${opts.totalMarks}; the bottom of E is always 0. Single-mark bands are allowed when total marks are small.`,
-    `- Each band has 2 to 4 short bullet descriptors that say what a response at this band looks like for THIS specific task — drawn from the task question and outcomes provided, not generic placeholders.`,
-    `- Use NESA marker voice. Top-band verbs: "analyses thoroughly", "evaluates", "synthesises", "justifies", "integrates". Mid-band verbs: "explains", "describes accurately", "applies". Lower-band verbs: "outlines", "identifies", "lists", "describes briefly".`,
-    `- Each descriptor is ONE clear sentence. No nested clauses, no semicolons.`,
-    `- Use plain text only. NO markdown headers, NO bold, NO backticks.`,
-    ``,
-    `Output exactly in this shape (no preamble, no explanation, no closing remarks):`,
-    ``,
-    `A (low–high): Outstanding`,
-    `- Descriptor`,
-    `- Descriptor`,
-    ``,
-    `B (low–high): High`,
-    `- Descriptor`,
-    `- Descriptor`,
-    ``,
-    `C (low–high): Sound`,
-    `- Descriptor`,
-    `- Descriptor`,
-    ``,
-    `D (low–high): Basic`,
-    `- Descriptor`,
-    `- Descriptor`,
-    ``,
-    `E (0–high): Elementary`,
-    `- Descriptor`,
-    `- Descriptor`,
-    ``,
-    `Worked examples of the band distribution (apply the same percentage logic to ${opts.totalMarks}):`,
-    `- 100 marks → A (90–100), B (75–89), C (50–74), D (20–49), E (0–19)`,
-    `-  25 marks → A (23–25), B (19–22), C (13–18), D (5–12),  E (0–4)`,
-    `-  20 marks → A (18–20), B (15–17), C (10–14), D (4–9),   E (0–3)`,
-    `-  15 marks → A (14–15), B (12–13), C (8–11),  D (3–7),   E (0–2)`,
-    `-  10 marks → A (9–10),  B (8),     C (5–7),   D (2–4),   E (0–1)`,
-    `-   5 marks → A (5),     B (4),     C (3),     D (1–2),   E (0)`,
-    `-   4 marks → A (4),     B (3),     C (2),     D (1),     E (0)`,
-  ].filter(Boolean).join('\n');
-}
-
-function buildUserPrompt(opts: {
-  title: string;
-  question: string;
-  course: string | null;
-  totalMarks: number;
-  outcomes: string[];
-}): string {
-  const outcomesBlock = opts.outcomes.length > 0
-    ? `Syllabus outcomes the task addresses:\n${opts.outcomes.map(o => `- ${o}`).join('\n')}`
-    : '';
-  return [
-    `Task title: ${opts.title}`,
-    opts.course ? `Course: ${opts.course}` : '',
-    `Total marks: ${opts.totalMarks}`,
-    '',
-    `Task question (what the student is asked to do):`,
-    opts.question,
-    '',
-    outcomesBlock,
-    '',
-    `Generate the A–E band rubric now. Apply the Common Grade Scale percentage breakdown to ${opts.totalMarks} total marks. Plain text only.`,
-  ].filter(Boolean).join('\n');
-}

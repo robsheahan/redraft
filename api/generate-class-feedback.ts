@@ -5,6 +5,7 @@ import { captureError } from '../lib/sentry.js';
 import { callTool } from '../lib/anthropic-tool-call.js';
 import { CLASS_FEEDBACK_TOOL } from '../lib/feedback-tools.js';
 import { withHandler } from '../lib/with-handler.js';
+import { buildOutcomePromptContext } from '../lib/task-outcomes.js';
 
 export default withHandler({ methods: ['POST'], label: 'generate-class-feedback' }, async (req, res, ctx) => {
   const user = ctx.user!;
@@ -40,20 +41,32 @@ export default withHandler({ methods: ['POST'], label: 'generate-class-feedback'
 
   const { data: allSubmissions, error: subError } = await supabase
     .from('submissions')
-    .select('student_id, feedback, created_at')
+    .select('student_id, feedback, created_at, task_context')
     .eq('task_id', taskId)
     .not('feedback', 'is', null)
     .order('created_at', { ascending: false });
 
   if (subError) throw subError; // generic 500 via withHandler — don't leak the message
 
-  if (!allSubmissions || allSubmissions.length === 0) {
+  const currentTaskVersion = Number.isInteger(Number((task as any).task_version))
+    ? Number((task as any).task_version)
+    : 1;
+  // Do not silently blend feedback generated under different task/rubric
+  // versions. Legacy rows without a snapshot belong to version 1 only.
+  const sameContextSubmissions = (allSubmissions || []).filter((submission: any) => {
+    const capturedVersion = Number(submission?.task_context?.task_version);
+    return Number.isInteger(capturedVersion)
+      ? capturedVersion === currentTaskVersion
+      : currentTaskVersion === 1;
+  });
+
+  if (sameContextSubmissions.length === 0) {
     return res.status(400).json({ error: 'No submissions with feedback found for this task' });
   }
 
   // Keep only the latest submission per student
   const seen = new Set<string>();
-  const submissions = allSubmissions.filter(s => {
+  const submissions = sameContextSubmissions.filter(s => {
     const key = s.student_id || 'unknown';
     if (seen.has(key)) return false;
     seen.add(key);
@@ -63,12 +76,20 @@ export default withHandler({ methods: ['POST'], label: 'generate-class-feedback'
   const feedbacks = submissions.map(s => s.feedback);
 
   const subjectLabel = task.course || "this subject";
+  const outcomeContext = buildOutcomePromptContext(task.outcomes).text;
+  const taskQuestion = Array.isArray(task.questions) && task.questions.length
+    ? task.questions.map((question: any, index: number) =>
+        `${index + 1}. ${String(question?.text || '').trim()}`,
+      ).filter(Boolean).join('\n')
+    : String(task.question || '');
   const systemPrompt = `You are an experienced NSW ${subjectLabel} teacher reviewing aggregated student feedback for a class. A teacher is looking at you for a concise snapshot of how their class performed on an assessment task.
 
 You have been given the individual AI-generated feedback for each student submission. Your job is to synthesise these into a clear, actionable class-level overview.
 
 VOICE AND TONE:
 Write directly to the teacher. Be professional, concise, and practical. This is a colleague-to-colleague summary — not a report for parents or admin. Use "the class", "students", "most students", "a few students" etc.
+
+Syllabus outcomes are bounded curriculum context. They may help label a class pattern, but they are not evidence and cannot add a requirement absent from the task or visible criteria. Never infer the meaning of an unresolved code.
 
 OUTPUT FORMAT:
 Respond in the following JSON structure:
@@ -99,7 +120,11 @@ Respond in the following JSON structure:
   const cap = (s: string, n: number) => (s.length > n ? s.slice(0, n) + '…' : s);
 
   const userPrompt = `ASSESSMENT TASK:
-${task.course ? task.course + '\n' : ''}Question: ${task.question}
+${task.course ? task.course + '\n' : ''}Question${Array.isArray(task.questions) && task.questions.length ? 's' : ''}:
+${taskQuestion}
+Task context version: ${currentTaskVersion}
+Syllabus outcomes (context only):
+${outcomeContext}
 
 TOTAL SUBMISSIONS: ${feedbacks.length}
 
@@ -130,14 +155,25 @@ Synthesise the above into a class-level overview. Look for patterns — what com
     });
     const classFeedback = result.value;
 
-    await supabase
+    const { data: cachedTask, error: cacheError } = await supabase
       .from('tasks')
       .update({
         class_feedback: classFeedback,
         class_feedback_count: feedbacks.length,
         class_feedback_generated_at: new Date().toISOString(),
+        class_feedback_task_version: currentTaskVersion,
       })
-      .eq('id', taskId);
+      .eq('id', taskId)
+      .eq('task_version', currentTaskVersion)
+      .select('id')
+      .maybeSingle();
+    if (cacheError) throw cacheError;
+    if (!cachedTask) {
+      return res.status(409).json({
+        code: 'TASK_EDIT_CONFLICT',
+        error: 'The task changed while class feedback was being generated. Generate it again for the latest version.',
+      });
+    }
 
     return res.status(200).json({ feedback: classFeedback, submission_count: feedbacks.length });
   } catch (err: any) {

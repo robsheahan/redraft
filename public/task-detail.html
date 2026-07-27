@@ -77,7 +77,7 @@
     .mq-q-crit { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #e8e0d4; font-size: 13px; color: #4b5563; white-space: pre-wrap; line-height: 1.55; }
     .mq-q-crit-label { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #9ca3af; margin-bottom: 3px; }
     .mq-note { margin-top: 10px; font-size: 12px; color: #6b7280; font-style: italic; }
-    .locked-edit-note { margin-bottom: 16px; font-size: 13px; color: #b45309; background: #fef9f5; border: 1px solid #f6d9bb; border-radius: 8px; padding: 12px 14px; line-height: 1.5; }
+    .edit-warning-note { margin-bottom: 16px; font-size: 13px; color: #b45309; background: #fef9f5; border: 1px solid #f6d9bb; border-radius: 8px; padding: 12px 14px; line-height: 1.5; }
     /* In-place question editor (ported from new-task) */
     .exam-q { border: 1px solid #e8e0d4; border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; background: #fffdf9; }
     .exam-q-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: nowrap; }
@@ -209,6 +209,65 @@
     .rubric-criteria li:last-child { margin-bottom: 0; }
     .rubric-criteria li::before { content: '•'; position: absolute; left: 0; color: #ed7615; font-weight: 700; }
     .criteria-block { padding: 14px 16px; background: #fdf6ee; border: 1px solid #e8e0d4; border-radius: 8px; font-size: 14px; line-height: 1.7; white-space: pre-line; color: #374151; }
+    .criteria-use-preview {
+      margin-top: 10px; padding: 13px 15px; border: 1px solid #f3c99f; border-radius: 8px;
+      background: #fffaf5; color: #374151; font-size: 12.5px; line-height: 1.5;
+    }
+    .criteria-use-title { font-size: 13px; font-weight: 800; color: #9a4a08; margin-bottom: 8px; }
+    .criteria-use-stats { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 9px; }
+    .criteria-use-stats span { padding: 3px 8px; border-radius: 999px; background: #fff; border: 1px solid #f1dfcd; }
+    .criteria-use-list { display: grid; gap: 4px; margin-bottom: 8px; }
+    .criteria-use-coverage, .criteria-use-note { color: #6b7280; margin-top: 6px; }
+    .criteria-use-warning, .criteria-use-preview .is-warning { color: #b45309; }
+    .criteria-use-warning { margin-top: 7px; font-weight: 650; }
+    .criteria-generate-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:8px 0; }
+    .criteria-diff { margin-top:12px; padding:14px; border:1px solid #f3c99f; border-radius:8px; background:#fffaf5; }
+    .criteria-diff-title { font-size:13px; font-weight:800; color:#9a4a08; margin-bottom:10px; }
+    .criteria-diff-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .criteria-diff-col { min-width:0; }
+    .criteria-diff-label { font-size:11px; font-weight:750; text-transform:uppercase; color:#8a7867; margin-bottom:5px; }
+    .criteria-diff-text { max-height:260px; overflow:auto; white-space:pre-wrap; padding:10px; background:#fff; border:1px solid #e8e0d4; border-radius:6px; font-size:12px; line-height:1.5; }
+    .criteria-diff-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:10px; }
+    @media (max-width: 680px) { .criteria-diff-grid { grid-template-columns:1fr; } }
+    .authoring-alignment-summary {
+      margin-top: 10px; padding: 11px 13px; border: 1px solid #bbf7d0;
+      border-radius: 8px; background: #f0fdf4; color: #166534;
+      font-size: 12.5px; line-height: 1.45;
+    }
+    .authoring-alignment-summary.is-warning {
+      border-color: #fde68a; background: #fffbeb; color: #92400e;
+    }
+    .authoring-alignment-summary.is-error {
+      border-color: #fecaca; background: #fef2f2; color: #991b1b;
+    }
+    .authoring-alignment-heading {
+      display: flex; align-items: baseline; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap;
+    }
+    .authoring-alignment-heading span { color: currentColor; opacity: 0.78; }
+    .authoring-alignment-summary ul { margin: 7px 0 0 18px; }
+    .outcomes-edit-hint { margin-top:6px; font-size:12.5px; color:#786b60; line-height:1.5; }
+    .outcomes-edit-issues { margin-top:8px; display:grid; gap:5px; }
+    .outcomes-edit-issue { padding:7px 10px; border-radius:6px; font-size:12px; line-height:1.45; }
+    .outcomes-edit-issue.error { color:#991b1b; background:#fef2f2; border:1px solid #fecaca; }
+    .outcomes-edit-issue.warning { color:#92400e; background:#fffbeb; border:1px solid #fde68a; }
+    .outcome-map { margin-top:9px; padding:10px 12px; border:1px solid #eee2d1; border-radius:8px; background:#fffaf5; }
+    .outcome-map label { display:block; font-size:12px; font-weight:700; color:#6b5848; margin-bottom:5px; }
+    .outcome-map select {
+      width:100%; min-height:42px; padding:6px 8px; border:1px solid #dfd3c2; border-radius:6px;
+      background:#fff; color:#374151; font-family:inherit; font-size:12.5px;
+    }
+    .outcome-map .outcome-map-hint { margin-top:5px; font-size:11.5px; color:#8a7867; }
+    .edit-map-all {
+      margin-top: 7px; border: 0; background: transparent; color: #9a4a08;
+      padding: 2px 0; font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer;
+    }
+    .edit-map-all:hover { text-decoration: underline; }
+    .maths-private-field { min-height:78px !important; margin-top:7px; background:#faf6ef; }
+    .maths-private-note { margin-top:5px; font-size:11.5px; color:#8a7867; }
+    .maths-part-private { margin-top:8px; border-top:1px dashed #eadfce; padding-top:8px; }
+    .maths-part-summary { margin-top:8px; padding:10px 12px; border:1px solid #eee2d1; border-radius:8px; background:#fffaf5; }
+    .maths-part-summary strong { color:#6b5848; }
 
     /* Edit mode */
     .edit-actions {
@@ -250,16 +309,6 @@
       border-color: #ed7615; box-shadow: 0 0 0 3px rgba(237,118,21,0.1);
     }
     textarea.edit-field { min-height: 80px; resize: vertical; line-height: 1.6; }
-
-    /* Task type pills (mirrors the new-task form). */
-    .task-types { display: flex; flex-wrap: wrap; gap: 8px; }
-    .task-type {
-      padding: 8px 16px; border: 1px solid #e8e0d4; border-radius: 8px;
-      font-size: 14px; font-weight: 500; color: #6b7280; cursor: pointer;
-      transition: all 0.15s; background: #fff; font-family: inherit;
-    }
-    .task-type:hover { border-color: #d1d5db; color: #111827; }
-    .task-type.selected { border-color: #ed7615; background: #fef3e6; color: #ed7615; }
 
     /* Typed-only toggle (mirrors the new-task form). */
     .toggle-card {
@@ -355,6 +404,44 @@
     .generate-hint {
       font-size: 13px; color: #9ca3af; margin-top: 8px; text-align: center;
     }
+    .sample-preview-panel {
+      background: #fff; border-radius: 14px; padding: 22px 24px; margin-bottom: 24px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 0 0 1px rgba(0,0,0,0.04);
+    }
+    .sample-preview-panel h2 { font-size: 17px; margin-bottom: 5px; }
+    .sample-preview-note {
+      font-size: 12.5px; line-height: 1.5; color: #6b7280; margin-bottom: 14px;
+      padding: 9px 11px; border: 1px solid #dbeafe; border-radius: 7px; background: #eff6ff;
+    }
+    .sample-preview-fields { display: grid; gap: 10px; }
+    .sample-preview-fields label { font-size: 12.5px; font-weight: 700; color: #374151; }
+    .sample-preview-fields select,
+    .sample-preview-fields textarea {
+      width: 100%; margin-top: 5px; padding: 10px 12px; border: 1px solid #e8e0d4;
+      border-radius: 8px; background: #fff; color: #111827; font: inherit;
+    }
+    .sample-preview-fields textarea { min-height: 145px; line-height: 1.6; resize: vertical; }
+    .sample-preview-action {
+      justify-self: start; padding: 9px 16px; border: 0; border-radius: 7px;
+      background: #111827; color: #fff; font: inherit; font-size: 13px; font-weight: 700;
+      cursor: pointer;
+    }
+    .sample-preview-action:disabled { opacity: .55; cursor: wait; }
+    .sample-preview-result {
+      margin-top: 14px; border-top: 1px solid #eee7db; padding-top: 14px;
+    }
+    .sample-preview-feedback { display: grid; gap: 9px; }
+    .sample-preview-feedback section {
+      padding: 10px 12px; border-radius: 8px; background: #f9fafb; color: #374151;
+      font-size: 13px; line-height: 1.55;
+    }
+    .sample-preview-feedback h3 { font-size: 12px; color: #111827; margin-bottom: 4px; }
+    .sample-preview-feedback ul { margin-left: 18px; }
+    .sample-preview-trace {
+      margin-top: 10px; padding: 8px 11px; border-radius: 7px; background: #fef3e6;
+      color: #92400e; font-size: 12px; font-weight: 650;
+    }
+    .sample-preview-error { color: #b91c1c; font-size: 13px; }
 
     /* Class feedback sections */
     .section {
@@ -540,11 +627,15 @@
   <script src="/js/app.js"></script>
   <script src="/js/rubric.js"></script>
   <script src="/js/task-meta.js"></script>
+  <script src="/js/outcome-selector.js"></script>
+  <script src="/js/authoring-preflight.js"></script>
+  <script src="/js/feedback-guidance.js"></script>
   <script src="/js/attachments.js"></script>
   <script>
     const e = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     let currentTask = null;
-    let taskStarted = false; // a student has begun (submitted or autosaved) → content locks
+    let editOutcomeSelector = null;
+    let taskStarted = false; // a student has begun (submitted or autosaved) → confirm before edits
 
     (async () => {
       const user = await requireAuth('teacher');
@@ -614,8 +705,16 @@
         if (task.lti_line_item_url) {
           html += '<div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">Canvas sync is one-way: ProofReady title, marks and due-date changes update Canvas. Canvas-side edits are not imported, and unpublishing or deleting here does not remove the Canvas assignment.</div>';
         }
-        if (task.question) html += '<details class="task-collapse"><summary>Task description</summary><div class="task-collapse-body"><div class="task-question">' + renderTaskDescription(task.question, e) + '</div></div></details>';
-        else if (Array.isArray(task.questions) && task.questions.length) html += '<details class="task-collapse"><summary>Task questions</summary><div class="task-collapse-body"><div class="task-question">' + renderQuestionsListHtml(task) + '</div></div></details>';
+        if (Array.isArray(task.parts) && task.parts.length) {
+          html += '<details class="task-collapse"><summary>Task question</summary><div class="task-collapse-body"><div class="task-question">';
+          if (task.question) html += renderTaskDescription(task.question, e);
+          html += renderMathsPartsListHtml(task, false);
+          html += '</div></div></details>';
+        } else if (task.question) {
+          html += '<details class="task-collapse"><summary>Task description</summary><div class="task-collapse-body"><div class="task-question">' + renderTaskDescription(task.question, e) + '</div></div></details>';
+        } else if (Array.isArray(task.questions) && task.questions.length) {
+          html += '<details class="task-collapse"><summary>Task questions</summary><div class="task-collapse-body"><div class="task-question">' + renderQuestionsListHtml(task) + '</div></div></details>';
+        }
         html += '<div id="taskMaterials"></div>';
         // Mark-progress counts: a student counts as "marked" if any of their drafts is graded.
         const markedStudents = students.filter(s => s.drafts.some(d => d.graded_at));
@@ -640,6 +739,10 @@
         html += '</div>';
 
         html += '</div>';
+
+        // A teacher-only, non-persisting way to inspect the student-facing
+        // feedback contract before asking a class to use a written task.
+        html += renderSamplePreviewPanel(task);
 
         // Generate class feedback button. Label flips to "class summary" on
         // quick tasks since students never received student-facing feedback
@@ -756,6 +859,8 @@
         html += '</div>';
 
         container.innerHTML = html;
+        refreshStoredTaskAlignmentSummary();
+        wireSamplePreview(task);
 
         // Teacher's attached materials (read-only here; edited via the edit panel).
         if (window.Attachments) {
@@ -857,26 +962,440 @@
       }
     })();
 
+    function mappedOutcomeSummaryHtml(task, ids) {
+      const outcomes = window.TaskOutcomes
+        ? TaskOutcomes.normalise(task.outcomes || [], { requireDescriptors: false }).outcomes
+        : [];
+      if (!outcomes.length) return '';
+      if (!Array.isArray(ids)) {
+        return '<div class="mq-q-crit"><span class="mq-q-crit-label">Mapped outcomes</span>All task outcomes</div>';
+      }
+      if (!ids.length) {
+        return '<div class="mq-q-crit"><span class="mq-q-crit-label">Mapped outcomes</span>None</div>';
+      }
+      const selected = new Set(ids);
+      const labels = outcomes.filter((outcome) => selected.has(outcome.id)).map(outcomeLabel);
+      if (!labels.length) return '';
+      return '<div class="mq-q-crit"><span class="mq-q-crit-label">Mapped outcomes</span>' +
+        e(labels.join(' · ')) + '</div>';
+    }
+
+    function feedbackGuidanceScopesForTask(task) {
+      const scopes = [];
+      if (Array.isArray(task && task.questions) && task.questions.length) {
+        task.questions.forEach((question, index) => {
+          if (question && question.id) {
+            scopes.push({
+              kind: 'question',
+              id: question.id,
+              label: 'Question ' + (index + 1),
+            });
+          }
+        });
+      } else if (Array.isArray(task && task.parts) && task.parts.length) {
+        task.parts.forEach((part, index) => {
+          if (part && part.id) {
+            scopes.push({
+              kind: 'part',
+              id: part.id,
+              label: 'Part ' + (part.label || String(index + 1)),
+            });
+          }
+        });
+      }
+      return scopes;
+    }
+
+    function appendEditGuidanceRequirement(field, text) {
+      if (!field) return false;
+      const requirement = String(text || '').trim();
+      if (!requirement) return false;
+      const existing = String(field.value || '');
+      const comparableExisting = existing.toLowerCase().replace(/\s+/g, ' ').trim();
+      const comparableRequirement = requirement.toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!comparableExisting.includes(comparableRequirement)) {
+        const separator = existing && !/\n\s*$/.test(existing) ? '\n' : '';
+        field.value = existing + separator + requirement;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      field.focus();
+      return true;
+    }
+
+    function editGuidanceFields(scope) {
+      const cleaned = scope && typeof scope === 'object' ? scope : { kind: 'task' };
+      if (cleaned.kind === 'question') {
+        const row = Array.from(document.querySelectorAll('#editQuestionsList .edit-q'))
+          .find((candidate) => candidate.dataset.qid === String(cleaned.id));
+        const shared = document.getElementById('editInstructions');
+        const question = row && row.querySelector('.edit-q-text');
+        const hideCriteria = document.getElementById('editHideCriteriaToggle');
+        const criteria = row
+          && currentTask
+          && currentTask.task_mode === 'feedback_task'
+          && !(hideCriteria && hideCriteria.checked)
+          && row.querySelector('.edit-q-type').value !== 'multiple_choice'
+          ? row.querySelector('.edit-q-criteria')
+          : null;
+        const number = row && row.querySelector('.exam-q-num');
+        return {
+          instructions: [shared && shared.value, question && question.value].filter(Boolean).join('\n'),
+          criteria: criteria ? criteria.value : '',
+          instructionField: question,
+          criteriaField: criteria,
+          instructionActionLabel: 'Add to ' + (number ? number.textContent : 'question'),
+          criteriaActionLabel: 'Add to this question’s visible criteria',
+        };
+      }
+      if (cleaned.kind === 'part') {
+        const row = Array.from(document.querySelectorAll('#editMathsPartsList .edit-maths-part'))
+          .find((candidate) => candidate.dataset.pid === String(cleaned.id));
+        const shared = document.getElementById('editQuestion');
+        const part = row && row.querySelector('.edit-part-text');
+        const number = row && row.querySelector('.exam-q-num');
+        return {
+          instructions: [shared && shared.value, part && part.value].filter(Boolean).join('\n'),
+          criteria: '',
+          instructionField: part,
+          criteriaField: null,
+          instructionActionLabel: 'Add to ' + (number ? number.textContent : 'part question'),
+          criteriaActionLabel: '',
+        };
+      }
+      const taskInstructions = document.getElementById('editInstructions')
+        || document.getElementById('editQuestion');
+      const hideCriteria = document.getElementById('editHideCriteriaToggle');
+      const taskCriteria = currentTask && currentTask.subject_type !== 'maths'
+        && !(hideCriteria && hideCriteria.checked)
+        ? document.getElementById('editCriteria')
+        : null;
+      return {
+        instructions: taskInstructions ? taskInstructions.value : '',
+        criteria: taskCriteria ? taskCriteria.value : '',
+        instructionField: taskInstructions,
+        criteriaField: taskCriteria,
+        instructionActionLabel: 'Add to task instructions',
+        criteriaActionLabel: 'Add to visible marking criteria',
+      };
+    }
+
+    function editGuidanceVisibleContext(scope) {
+      const fields = editGuidanceFields(scope);
+      return {
+        instructions: fields.instructions,
+        criteria: fields.criteria,
+        canPromoteInstructions: !!fields.instructionField,
+        canPromoteCriteria: !!fields.criteriaField,
+        instructionActionLabel: fields.instructionActionLabel,
+        criteriaActionLabel: fields.criteriaActionLabel,
+      };
+    }
+
+    function promoteEditGuidanceRequirement(request) {
+      const fields = editGuidanceFields(request.scope);
+      const target = request.target === 'criteria'
+        ? fields.criteriaField
+        : fields.instructionField;
+      return appendEditGuidanceRequirement(target, request.text);
+    }
+
+    function refreshEditGuidanceWarnings() {
+      const editor = document.getElementById('editFeedbackGuidance');
+      if (editor && window.FeedbackGuidanceUI) {
+        FeedbackGuidanceUI.refreshWarnings(editor);
+      }
+    }
+
+    function renderMathsPartsListHtml(task, includePrivate) {
+      const parts = Array.isArray(task.parts) ? task.parts : [];
+      if (!parts.length) return '';
+      let html = '<div class="mq-questions"' + (task.question ? ' style="margin-top:12px"' : '') + '>';
+      parts.forEach((part, index) => {
+        html += '<div class="mq-q"><div class="mq-q-head"><span class="mq-q-num">Part ' +
+          e(part.label || String(index + 1)) + '</span>';
+        if (part.marks != null) {
+          html += '<span class="mq-q-marks">' + e(String(part.marks)) + ' mark' +
+            (Number(part.marks) === 1 ? '' : 's') + '</span>';
+        }
+        html += '</div><div class="mq-q-text">' + e(part.text || '') + '</div>';
+        html += mappedOutcomeSummaryHtml(task, part.outcome_ids);
+        if (includePrivate && (part.marking_guideline || part.worked_solution)) {
+          html += '<div class="maths-part-private">';
+          if (part.marking_guideline) {
+            html += '<div class="mq-q-crit"><span class="mq-q-crit-label">Marking guideline (private)</span>' +
+              e(part.marking_guideline) + '</div>';
+          }
+          if (part.worked_solution) {
+            html += '<div class="mq-q-crit"><span class="mq-q-crit-label">Worked solution (private)</span>' +
+              e(part.worked_solution) + '</div>';
+          }
+          html += '</div>';
+        }
+        html += '</div>';
+      });
+      return html + '</div>';
+    }
+
+    function taskAlignmentPayload(task) {
+      const source = task || {};
+      return {
+        outcomes: Array.isArray(source.outcomes) ? source.outcomes : [],
+        questions: Array.isArray(source.questions) ? source.questions : null,
+        parts: Array.isArray(source.parts) ? source.parts : null,
+        criteria_text: source.criteria_text || null,
+        criteria_structured: source.criteria_structured || null,
+      };
+    }
+
+    function refreshStoredTaskAlignmentSummary() {
+      const mount = document.getElementById('taskAlignmentSummary');
+      if (!mount || !window.AuthoringPreflight || !currentTask) return;
+      AuthoringPreflight.renderSummary(
+        mount,
+        AuthoringPreflight.evaluate(taskAlignmentPayload(currentTask)),
+      );
+    }
+
+    function runTaskPublicationPreflight(task, actionLabel, mountId) {
+      const mount = document.getElementById(mountId || 'taskAlignmentSummary');
+      if (!window.AuthoringPreflight) {
+        alert('The alignment check could not load. Reload this page before publishing or saving changes.');
+        return false;
+      }
+      const result = AuthoringPreflight.evaluate(taskAlignmentPayload(task));
+      AuthoringPreflight.renderSummary(mount, result);
+      if (!result.ok) {
+        alert(AuthoringPreflight.messageFor(result, actionLabel));
+        if (mount) {
+          const details = mount.closest('.task-details-panel');
+          if (details) {
+            details.classList.add('visible');
+            const toggle = document.querySelector('.btn-view-details');
+            if (toggle) toggle.textContent = 'Hide details';
+          }
+          mount.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+        return false;
+      }
+      if (result.summary.warning_count > 0) {
+        return confirm(AuthoringPreflight.messageFor(result, actionLabel));
+      }
+      return true;
+    }
+
+    function writtenPreviewQuestions(task) {
+      return Array.isArray(task && task.questions)
+        ? task.questions.filter((question) =>
+            question && question.type === 'text' && String(question.id || '').trim()
+          )
+        : [];
+    }
+
+    function renderSamplePreviewPanel(task) {
+      if (!task || task.task_mode !== 'feedback_task' || task.subject_type !== 'essay') return '';
+      const hasQuestionSet = Array.isArray(task.questions) && task.questions.length > 0;
+      const written = writtenPreviewQuestions(task);
+      if (hasQuestionSet && written.length === 0) return '';
+      if (!hasQuestionSet && !String(task.question || '').trim()) return '';
+
+      let html = '<section class="sample-preview-panel" id="samplePreviewPanel">';
+      html += '<h2>Try on a sample draft</h2>';
+      html += '<div class="sample-preview-note"><strong>Teacher-only preview.</strong> Nothing is saved, and no student submission, profile or record is created or changed.</div>';
+      html += '<div class="sample-preview-fields">';
+      if (hasQuestionSet) {
+        html += '<label>Written question<select id="samplePreviewQuestion">';
+        written.forEach((question) => {
+          const index = task.questions.indexOf(question) + 1;
+          const label = 'Question ' + index + ': ' + String(question.text || '').trim().slice(0, 120);
+          html += '<option value="' + e(question.id) + '">' + e(label) + '</option>';
+        });
+        html += '</select></label>';
+      }
+      html += '<label>Sample student response<textarea id="samplePreviewDraft" maxlength="50000" placeholder="Paste or type a representative sample response. This text is used only for this preview request."></textarea></label>';
+      html += '<button type="button" class="sample-preview-action" id="samplePreviewBtn">Generate sample feedback</button>';
+      html += '</div><div class="sample-preview-result" id="samplePreviewResult" hidden aria-live="polite"></div>';
+      html += '</section>';
+      return html;
+    }
+
+    function compactPreviewSection(title, body) {
+      if (!body) return '';
+      return '<section><h3>' + e(title) + '</h3>' + body + '</section>';
+    }
+
+    function renderSampleFeedback(feedback) {
+      const value = feedback && typeof feedback === 'object' ? feedback : {};
+      let html = '<div class="sample-preview-feedback">';
+      const overall = value.overall && typeof value.overall === 'object'
+        ? [value.overall.summary, value.overall.detail].filter(Boolean).join(' ')
+        : '';
+      if (overall) html += compactPreviewSection('Overall', '<p>' + e(overall) + '</p>');
+
+      const strengths = Array.isArray(value.anchored_strengths)
+        ? value.anchored_strengths.slice(0, 3)
+        : [];
+      if (strengths.length) {
+        html += compactPreviewSection('What is working', '<ul>' + strengths.map((item) => {
+          const quote = item && item.evidence_quote ? '“' + item.evidence_quote + '” — ' : '';
+          const detail = item && (item.why_it_works || item.keep_doing || item.summary);
+          return '<li>' + e(quote + (detail || 'Strength identified.')) + '</li>';
+        }).join('') + '</ul>');
+      } else if (value.what_youve_done_well && Array.isArray(value.what_youve_done_well.summary)) {
+        html += compactPreviewSection(
+          'What is working',
+          '<ul>' + value.what_youve_done_well.summary.slice(0, 3)
+            .map((item) => '<li>' + e(item) + '</li>').join('') + '</ul>',
+        );
+      }
+
+      if (value.task_alignment && value.task_alignment.summary) {
+        const status = value.task_alignment.status
+          ? String(value.task_alignment.status).replace(/_/g, ' ') + ': '
+          : '';
+        html += compactPreviewSection(
+          'Task alignment',
+          '<p>' + e(status + value.task_alignment.summary) + '</p>',
+        );
+      }
+
+      const actions = Array.isArray(value.revision_actions)
+        ? value.revision_actions.slice(0, 3)
+        : [];
+      if (actions.length) {
+        html += compactPreviewSection('Next revision steps', '<ul>' + actions.map((item) => {
+          const steps = Array.isArray(item && item.steps) && item.steps.length
+            ? ' ' + item.steps.join(' ')
+            : '';
+          return '<li><strong>' + e((item && item.summary) || 'Revision step') + '</strong>' +
+            (item && (item.diagnosis || steps)
+              ? '<div>' + e((item.diagnosis || '') + steps) + '</div>'
+              : '') + '</li>';
+        }).join('') + '</ul>');
+      } else if (value.top_priority && value.top_priority.summary) {
+        html += compactPreviewSection(
+          'Next revision step',
+          '<p><strong>' + e(value.top_priority.summary) + '</strong> ' +
+            e(value.top_priority.detail || '') + '</p>',
+        );
+      }
+
+      const criteria = Array.isArray(value.criteria_alignment)
+        ? value.criteria_alignment.slice(0, 4)
+        : [];
+      if (criteria.length) {
+        html += compactPreviewSection('Criteria', '<ul>' + criteria.map((item) =>
+          '<li><strong>' + e((item && (item.requirement || item.criterion_id)) || 'Criterion') +
+          '</strong>' + (item && item.feedback ? '<div>' + e(item.feedback) + '</div>' : '') +
+          '</li>'
+        ).join('') + '</ul>');
+      }
+
+      if (value.submission_check || value.self_check) {
+        html += compactPreviewSection(
+          'Student self-check',
+          '<p>' + e(value.submission_check || value.self_check) + '</p>',
+        );
+      }
+      if (html === '<div class="sample-preview-feedback">') {
+        html += compactPreviewSection('Feedback', '<p>The preview completed, but no displayable feedback was returned.</p>');
+      }
+      return html + '</div>';
+    }
+
+    function renderTeacherTraceStatus(trace) {
+      if (!trace || typeof trace !== 'object') {
+        return '<div class="sample-preview-trace">Teacher trace: no guidance or outcome audit rows were returned for this preview.</div>';
+      }
+      const guidance = Array.isArray(trace.guidance) ? trace.guidance : [];
+      const outcomes = Array.isArray(trace.outcomes) ? trace.outcomes : [];
+      const applied = guidance.filter((item) => item && item.status === 'applied').length;
+      return '<div class="sample-preview-trace">Teacher trace: ' +
+        e(String(guidance.length)) + ' guidance ' + (guidance.length === 1 ? 'check' : 'checks') +
+        ' (' + e(String(applied)) + ' applied) · ' +
+        e(String(outcomes.length)) + ' outcome ' + (outcomes.length === 1 ? 'check' : 'checks') +
+        '.</div>';
+    }
+
+    function wireSamplePreview(task) {
+      const button = document.getElementById('samplePreviewBtn');
+      if (!button) return;
+      button.addEventListener('click', async () => {
+        const draft = (document.getElementById('samplePreviewDraft').value || '').trim();
+        const question = document.getElementById('samplePreviewQuestion');
+        const result = document.getElementById('samplePreviewResult');
+        if (!draft) {
+          result.hidden = false;
+          result.innerHTML = '<div class="sample-preview-error">Add a sample student response first.</div>';
+          return;
+        }
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        button.textContent = 'Generating preview…';
+        result.hidden = false;
+        result.innerHTML = '<div class="loading-text">Generating student-facing feedback…</div><div class="loading-hint">This can take up to a minute. Nothing is being saved.</div>';
+        try {
+          const body = { task_id: task.id, draft_text: draft };
+          if (question) body.question_id = question.value;
+          const response = await authFetch('/api/preview-feedback', {
+            method: 'POST',
+            body: JSON.stringify(body),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || 'Could not generate the sample preview.');
+          if (data.preview !== true || data.persisted !== false) {
+            throw new Error('The server returned an unexpected preview response.');
+          }
+          result.innerHTML =
+            '<div class="sample-preview-note"><strong>Preview generated.</strong> Nothing was saved and no student record changed.</div>' +
+            renderSampleFeedback(data.feedback) +
+            renderTeacherTraceStatus(data.teacher_trace);
+        } catch (err) {
+          result.innerHTML = '<div class="sample-preview-error">' + e(err.message) + '</div>';
+        } finally {
+          button.disabled = false;
+          button.removeAttribute('aria-busy');
+          button.textContent = 'Generate sample feedback';
+        }
+      });
+    }
+
     function renderDetailsView(task) {
       let html = '';
 
-      html += '<div class="detail-row"><div class="detail-label">Task type</div>';
-      html += '<div class="detail-value' + (!task.task_type ? ' empty' : '') + '">' + e(task.task_type || 'Not set') + '</div></div>';
-
-      html += '<div class="detail-row"><div class="detail-label">Marking criteria</div>';
-      // Guarded — if /js/rubric.js failed to load, render raw criteria text.
-      var renderRubricSafe = (typeof renderRubric === 'function')
-        ? renderRubric
-        : function (text) { return '<pre style="white-space:pre-wrap;font-family:inherit;font-size:14px;line-height:1.55">' + e(String(text || '')) + '</pre>'; };
-      if (task.criteria_text) {
-        html += renderRubricSafe(task.criteria_text, e, task.criteria_structured);
-      } else if (task.criteria && task.criteria.length > 0) {
-        var fallback = task.criteria.map(c => c.name + (c.marks ? ' (' + c.marks + ' marks)' : '')).join('\n');
-        html += renderRubricSafe(fallback, e);
+      if (task.subject_type === 'maths') {
+        if (Array.isArray(task.parts) && task.parts.length) {
+          html += '<div class="detail-row"><div class="detail-label">Parts and private marking anchors</div>';
+          html += renderMathsPartsListHtml(task, true) + '</div>';
+        } else {
+          html += '<div class="detail-row"><div class="detail-label">Marking guideline (private)</div>';
+          html += '<div class="detail-value' + (!task.marking_guideline ? ' empty' : '') +
+            '" style="white-space:pre-line">' + e(task.marking_guideline || 'Not set') + '</div></div>';
+          html += '<div class="detail-row"><div class="detail-label">Worked solution (private)</div>';
+          html += '<div class="detail-value' + (!task.worked_solution ? ' empty' : '') +
+            '" style="white-space:pre-line">' + e(task.worked_solution || 'Not set') + '</div></div>';
+        }
       } else {
-        html += '<div class="detail-value empty">Not set</div>';
+        html += '<div class="detail-row"><div class="detail-label">Marking criteria</div>';
+        // Guarded — if /js/rubric.js failed to load, render raw criteria text.
+        var renderRubricSafe = (typeof renderRubric === 'function')
+          ? renderRubric
+          : function (text) { return '<pre style="white-space:pre-wrap;font-family:inherit;font-size:14px;line-height:1.55">' + e(String(text || '')) + '</pre>'; };
+        if (task.criteria_text) {
+          html += renderRubricSafe(task.criteria_text, e, task.criteria_structured);
+          if (task.criteria_structured && typeof renderCriteriaUsePreview === 'function') {
+            html += renderCriteriaUsePreview(task.criteria_structured, e, {
+              total_marks: Number(task.total_marks),
+              rubric_kind: task.criteria_structured.generation && task.criteria_structured.generation.rubric_kind,
+            });
+          }
+        } else if (task.criteria && task.criteria.length > 0) {
+          var fallback = task.criteria.map(c => c.name + (c.marks ? ' (' + c.marks + ' marks)' : '')).join('\n');
+          html += renderRubricSafe(fallback, e);
+        } else {
+          html += '<div class="detail-value empty">Not set</div>';
+        }
+        html += '</div>';
       }
-      html += '</div>';
 
       html += '<div class="detail-row"><div class="detail-label">Syllabus outcomes</div>';
       var outcomesHtml = renderTaskOutcomes(task.outcomes || [], e);
@@ -886,9 +1405,16 @@
         html += '<div class="detail-value empty">None selected</div>';
       }
       html += '</div>';
+      html += '<div id="taskAlignmentSummary" hidden aria-live="polite"></div>';
 
-      html += '<div class="detail-row"><div class="detail-label">Notes for feedback engine</div>';
-      html += '<div class="detail-value' + (!task.notes ? ' empty' : '') + '" style="white-space:pre-line">' + e(task.notes || 'None') + '</div></div>';
+      const guidanceSummary = window.FeedbackGuidanceUI
+        ? FeedbackGuidanceUI.legacySummary(
+            FeedbackGuidanceUI.normalise(task.feedback_guidance, task.notes),
+            feedbackGuidanceScopesForTask(task),
+          )
+        : (task.notes || '');
+      html += '<div class="detail-row"><div class="detail-label">Feedback guidance (private)</div>';
+      html += '<div class="detail-value' + (!guidanceSummary ? ' empty' : '') + '" style="white-space:pre-line">' + e(guidanceSummary || 'None') + '</div></div>';
 
       html += '<div class="detail-row"><div class="detail-label">Hide criteria from students</div>';
       html += '<div class="detail-value">' + (task.hide_criteria_from_students ? 'On — exam-style. Rubric reveals to the student once you grade their submission.' : 'Off — students see the rubric while writing.') + '</div></div>';
@@ -898,7 +1424,176 @@
       return html;
     }
 
-    // ---- In-place question editor (take-home feedback, pre-first-submission) ----
+    function editedOutcomeValidation(requireDescriptors) {
+      if (editOutcomeSelector && typeof editOutcomeSelector.validate === 'function') {
+        return editOutcomeSelector.validate();
+      }
+      const field = document.getElementById('editOutcomes');
+      if (document.getElementById('editOutcomeSelectorMount') && !field) {
+        return {
+          ok: false,
+          outcomes: [],
+          syllabus_ref: null,
+          issues: [{
+            severity: 'error',
+            code: 'outcome_editor_unavailable',
+            message: 'Outcome selection is unavailable. Reload the page and try again.',
+          }],
+        };
+      }
+      const raw = field ? field.value : (currentTask && currentTask.outcomes) || [];
+      const courseField = document.getElementById('editCourse');
+      const course = courseField ? courseField.value.trim() : (currentTask && currentTask.course) || '';
+      if (window.TaskOutcomes && typeof TaskOutcomes.validate === 'function') {
+        const checked = TaskOutcomes.validate(raw, {
+          expectedCourse: course,
+          requireDescriptors: requireDescriptors !== false,
+        });
+        // The textarea intentionally stays human-friendly, so merge stable ids
+        // and catalogue provenance back onto outcomes whose code has not
+        // changed. This keeps question/part mappings intact across an edit.
+        const existing = TaskOutcomes.normalise(
+          (currentTask && currentTask.outcomes) || [],
+          { requireDescriptors: false },
+        ).outcomes;
+        const byCode = new Map(existing
+          .filter((outcome) => outcome.code)
+          .map((outcome) => [String(outcome.code).toUpperCase(), outcome]));
+        const byDescriptor = new Map(existing
+          .filter((outcome) => outcome.descriptor)
+          .map((outcome) => [String(outcome.descriptor).trim().toLowerCase(), outcome]));
+        checked.outcomes = checked.outcomes.map((outcome) => {
+          const prior = outcome.code
+            ? byCode.get(String(outcome.code).toUpperCase())
+            : byDescriptor.get(String(outcome.descriptor || '').trim().toLowerCase());
+          if (!prior) return outcome;
+          return {
+            ...prior,
+            ...outcome,
+            id: prior.id,
+            syllabus: prior.syllabus || outcome.syllabus,
+            source: prior.source || outcome.source,
+          };
+        });
+        return checked;
+      }
+      const outcomes = typeof window.normaliseOutcomesInput === 'function'
+        ? window.normaliseOutcomesInput(raw)
+        : [];
+      return { ok: true, outcomes, issues: [] };
+    }
+
+    function renderEditedOutcomeIssues() {
+      const mount = document.getElementById('editOutcomesIssues');
+      if (!mount) return editedOutcomeValidation(true);
+      const checked = editedOutcomeValidation(true);
+      mount.innerHTML = (checked.issues || []).map((issue) =>
+        '<div class="outcomes-edit-issue ' + (issue.severity === 'error' ? 'error' : 'warning') + '">' +
+          e(issue.message || 'Check this outcome.') +
+        '</div>'
+      ).join('');
+      return checked;
+    }
+
+    function validatedEditedOutcomesOrAlert() {
+      const checked = renderEditedOutcomeIssues();
+      if (checked.ok) return checked.outcomes || [];
+      const errors = (checked.issues || [])
+        .filter((issue) => issue.severity === 'error')
+        .slice(0, 3)
+        .map((issue) => issue.message);
+      alert(errors.join('\n\n') || 'Check the syllabus outcomes first.');
+      focusEditedOutcomeSelector();
+      return null;
+    }
+
+    function focusEditedOutcomeSelector() {
+      if (editOutcomeSelector && typeof editOutcomeSelector.focus === 'function') {
+        editOutcomeSelector.focus();
+        return;
+      }
+      const mount = document.getElementById('editOutcomeSelectorMount');
+      if (mount) mount.scrollIntoView({ block: 'center' });
+    }
+
+    function outcomeLabel(outcome) {
+      const code = outcome && outcome.code ? outcome.code : '';
+      const descriptor = outcome && outcome.descriptor ? outcome.descriptor : '';
+      return code && descriptor ? code + ': ' + descriptor : (code || descriptor || outcome.id);
+    }
+
+    function selectedOutcomeIds(select) {
+      if (!select) return [];
+      return Array.from(select.options)
+        .filter((option) => option.selected && option.value)
+        .map((option) => option.value);
+    }
+
+    function populateOutcomeMap(select, preferredIds) {
+      if (!select) return;
+      const parsed = editedOutcomeValidation(false);
+      const outcomes = parsed.outcomes || [];
+      const existing = select.options.length
+        ? selectedOutcomeIds(select)
+        : (Array.isArray(preferredIds)
+            ? preferredIds
+            : outcomes.map((outcome) => outcome.id));
+      const selected = new Set(existing);
+      select.innerHTML = '';
+      if (!outcomes.length) {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = 'Add task outcomes above first';
+        option.disabled = true;
+        select.appendChild(option);
+        select.disabled = true;
+      } else {
+        outcomes.forEach((outcome) => {
+          const option = document.createElement('option');
+          option.value = outcome.id;
+          option.textContent = outcomeLabel(outcome);
+          option.selected = selected.has(outcome.id);
+          select.appendChild(option);
+        });
+        select.disabled = false;
+        select.size = Math.min(4, Math.max(2, outcomes.length));
+      }
+      const owner = select.closest('.edit-q, .edit-maths-part');
+      if (owner) owner._outcomeIds = selectedOutcomeIds(select);
+    }
+
+    function refreshEditOutcomeMappings() {
+      document.querySelectorAll('.edit-outcome-map').forEach((select) => {
+        const owner = select.closest('.edit-q, .edit-maths-part');
+        populateOutcomeMap(select, owner && owner._outcomeIds);
+      });
+    }
+
+    function applyEditOutcomeMappingToAll(sourceRow) {
+      if (!sourceRow) return;
+      const list = sourceRow.closest('#editQuestionsList, #editMathsPartsList');
+      if (!list) return;
+      const selected = selectedOutcomeIds(sourceRow.querySelector('.edit-outcome-map'));
+      const rows = Array.from(list.querySelectorAll(':scope > .exam-q'));
+      rows.forEach((row) => {
+        row._outcomeIds = selected.slice();
+        const select = row.querySelector('.edit-outcome-map');
+        // populateOutcomeMap normally preserves a live select's own choices;
+        // clear it here because this explicit bulk action intentionally
+        // replaces every row with the source row's mapping.
+        select.innerHTML = '';
+        populateOutcomeMap(select, selected);
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+
+    function mappedOutcomesForRow(row) {
+      const selected = new Set(selectedOutcomeIds(row && row.querySelector('.edit-outcome-map')));
+      const outcomes = editedOutcomeValidation(false).outcomes || [];
+      return outcomes.filter((outcome) => selected.has(outcome.id));
+    }
+
+    // ---- In-place multi-question editor (take-home and in-class tasks) ----
     function makeQuestionId() {
       return (window.crypto && crypto.randomUUID)
         ? crypto.randomUUID()
@@ -918,6 +1613,9 @@
       optList.appendChild(opt);
       if (prefillText) opt.querySelector('.exam-opt-text').value = prefillText;
       if (prefillFeedback) opt.querySelector('.exam-opt-feedback').value = prefillFeedback;
+      if (currentTask && currentTask.task_mode === 'marked_task') {
+        opt.querySelector('.exam-opt-feedback').style.display = 'none';
+      }
       opt.querySelector('.exam-opt-remove').addEventListener('click', () => {
         if (optList.children.length <= 2) return;
         opt.remove();
@@ -943,6 +1641,16 @@
       });
       const totalEl = document.getElementById('editTotalMarks');
       if (totalEl) totalEl.textContent = String(total);
+      const totalField = document.getElementById('editMarks');
+      if (totalField) totalField.value = total ? String(total) : '';
+      const guidanceEditor = document.getElementById('editFeedbackGuidance');
+      if (guidanceEditor && window.FeedbackGuidanceUI) {
+        FeedbackGuidanceUI.setScopes(guidanceEditor, rows.map((row, index) => ({
+          kind: 'question',
+          id: row.dataset.qid,
+          label: 'Question ' + (index + 1),
+        })));
+      }
     }
     function addEditQuestion(prefill) {
       const list = document.getElementById('editQuestionsList');
@@ -952,6 +1660,9 @@
       const qid = (prefill && prefill.id) ? prefill.id : makeQuestionId();
       row.dataset.qid = qid;
       row._attachments = (prefill && Array.isArray(prefill.attachments)) ? prefill.attachments.slice() : [];
+      row._outcomeIds = (prefill && Array.isArray(prefill.outcome_ids))
+        ? prefill.outcome_ids.slice()
+        : null;
       row.innerHTML =
         '<div class="exam-q-head">' +
           '<span class="exam-q-num">Question</span>' +
@@ -966,11 +1677,19 @@
         '</div>' +
         '<textarea class="exam-q-text edit-q-text" placeholder="The question students respond to"></textarea>' +
         '<textarea class="exam-q-text edit-q-criteria" placeholder="Marking criteria for this question — optional. Add them for criterion-by-criterion feedback."></textarea>' +
+        '<div class="maths-private-note edit-q-criteria-note"></div>' +
+        '<div class="criteria-generate-row edit-q-generate"><button type="button" class="btn-edit edit-q-generate-btn">Generate for this question</button>' +
+          '<span style="font-size:12px;color:#6b7280">Uses this question, its marks and task outcomes.</span></div>' +
+        '<div class="edit-q-criteria-preview"></div><div class="edit-q-criteria-diff"></div>' +
         '<div class="exam-q-options edit-q-options" style="display:none">' +
           '<div class="exam-q-options-list"></div>' +
           '<button type="button" class="exam-opt-add">+ Add option</button>' +
           '<div class="exam-opt-hint">Select the correct answer and add student feedback for every option.</div>' +
         '</div>' +
+        '<div class="outcome-map"><label>Outcomes for this question</label>' +
+          '<select class="edit-outcome-map" multiple aria-label="Outcomes mapped to this question"></select>' +
+          '<div class="outcome-map-hint">All outcomes are selected for legacy questions by default. Select only what this question assesses; no selection means no outcome context. Hold Command or Ctrl to select more than one.</div>' +
+          '<button type="button" class="edit-map-all">Apply this mapping to all questions</button></div>' +
         '<div class="exam-q-marks edit-q-marks"><label>Marks</label><input type="number" min="1" step="1" value="1"></div>' +
         '<div class="exam-q-attach"></div>';
       list.appendChild(row);
@@ -978,6 +1697,12 @@
         if (prefill.text) row.querySelector('.edit-q-text').value = prefill.text;
         if (prefill.marks) row.querySelector('.edit-q-marks input').value = prefill.marks;
         if (prefill.criteria_text) row.querySelector('.edit-q-criteria').value = prefill.criteria_text;
+        if (prefill.criteria_generation && prefill.criteria_structured) {
+          row._criteriaGeneration = prefill.criteria_generation;
+          row._criteriaStructured = prefill.criteria_structured;
+          row._criteriaMeta = prefill.criteria_generation_meta || null;
+          row._generatedCriteriaText = String(prefill.criteria_text || '').trim();
+        }
       }
       const attachMount = row.querySelector('.exam-q-attach');
       if (attachMount && window.Attachments) {
@@ -990,13 +1715,167 @@
       const optsWrap = row.querySelector('.edit-q-options');
       const optList = row.querySelector('.exam-q-options-list');
       const critEl = row.querySelector('.edit-q-criteria');
+      const critNote = row.querySelector('.edit-q-criteria-note');
+      const generateWrap = row.querySelector('.edit-q-generate');
+      const previewEl = row.querySelector('.edit-q-criteria-preview');
+      const diffEl = row.querySelector('.edit-q-criteria-diff');
+      const outcomeMap = row.querySelector('.edit-outcome-map');
+      populateOutcomeMap(outcomeMap, row._outcomeIds);
+      row.querySelector('.edit-map-all').addEventListener(
+        'click',
+        () => applyEditOutcomeMappingToAll(row),
+      );
+      function rowCriteriaInputSignature() {
+        return JSON.stringify({
+          title: document.getElementById('editTitle').value.trim(),
+          question: row.querySelector('.edit-q-text').value.trim(),
+          course: document.getElementById('editCourse').value.trim(),
+          total_marks: Number(row.querySelector('.edit-q-marks input').value),
+          outcomes: mappedOutcomesForRow(row),
+        });
+      }
+      row._criteriaInputSignatureFn = rowCriteriaInputSignature;
+      function renderRowCriteriaPreview() {
+        previewEl.innerHTML = row._criteriaStructured && typeof renderCriteriaUsePreview === 'function'
+          ? renderCriteriaUsePreview(row._criteriaStructured, e, {
+              total_marks: Number(row.querySelector('.edit-q-marks input').value),
+              rubric_kind: row._criteriaMeta && row._criteriaMeta.rubric_kind,
+            })
+          : '';
+      }
+      function clearRowGeneratedState() {
+        row._criteriaGeneration = null;
+        row._criteriaStructured = null;
+        row._criteriaMeta = null;
+        row._generatedCriteriaText = '';
+        row._criteriaCandidate = null;
+        diffEl.innerHTML = '';
+        renderRowCriteriaPreview();
+      }
+      row._invalidateCriteriaIfInputsChanged = () => {
+        const generatedStateIsStale =
+          (row._criteriaGeneration || row._criteriaStructured) &&
+          (!row._criteriaInputSignature ||
+            row._criteriaInputSignature !== rowCriteriaInputSignature());
+        if (row._criteriaCandidate || generatedStateIsStale) {
+          clearRowGeneratedState();
+        }
+      };
+      critEl.addEventListener('input', () => {
+        if (
+          row._criteriaCandidate ||
+          (row._criteriaGeneration && critEl.value.trim() !== row._generatedCriteriaText)
+        ) clearRowGeneratedState();
+        else diffEl.innerHTML = '';
+      });
+      row.querySelector('.edit-q-text').addEventListener(
+        'input',
+        row._invalidateCriteriaIfInputsChanged,
+      );
+      outcomeMap.addEventListener('change', () => {
+        row._outcomeIds = selectedOutcomeIds(outcomeMap);
+        if (
+          row._criteriaCandidate ||
+          (row._criteriaGeneration && row._criteriaInputSignature !== rowCriteriaInputSignature())
+        ) {
+          clearRowGeneratedState();
+        }
+      });
+      row.querySelector('.edit-q-generate-btn').addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        const questionText = row.querySelector('.edit-q-text').value.trim();
+        const marks = Number(row.querySelector('.edit-q-marks input').value);
+        if (!questionText) { alert('Enter this question first.'); return; }
+        if (!Number.isFinite(marks) || marks < 1) { alert('Enter marks for this question first.'); return; }
+        if (validatedEditedOutcomesOrAlert() === null) return;
+        const requestInputSignature = rowCriteriaInputSignature();
+        const original = button.textContent;
+        button.disabled = true;
+        button.textContent = 'Generating…';
+        try {
+          const res = await authFetch('/api/generate-criteria', {
+            method: 'POST',
+            body: JSON.stringify({
+              title: document.getElementById('editTitle').value.trim() + ' — ' + (row.querySelector('.exam-q-num').textContent || 'Question'),
+              question: questionText,
+              course: document.getElementById('editCourse').value.trim(),
+              total_marks: marks,
+              outcomes: mappedOutcomesForRow(row),
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Failed to generate criteria.');
+          if (rowCriteriaInputSignature() !== requestInputSignature) {
+            throw new Error('This question changed while generation was running. Generate again with the current inputs.');
+          }
+          row._criteriaCandidate = {
+            text: data.criteria_text || '',
+            structured: data.criteria_structured || null,
+            generation: data.criteria_generation || null,
+            meta: {
+              ...(data.criteria_generation_meta || data.generation_meta || {}),
+              rubric_kind: data.rubric_kind,
+            },
+            inputSignature: requestInputSignature,
+          };
+          diffEl.innerHTML =
+            '<div class="criteria-diff"><div class="criteria-diff-title">Review generated changes</div><div class="criteria-diff-grid">' +
+              '<div class="criteria-diff-col"><div class="criteria-diff-label">Current</div><div class="criteria-diff-text">' + e(critEl.value.trim() || 'No criteria yet') + '</div></div>' +
+              '<div class="criteria-diff-col"><div class="criteria-diff-label">Generated</div><div class="criteria-diff-text">' + e(row._criteriaCandidate.text) + '</div></div>' +
+            '</div><div class="criteria-diff-actions"><button type="button" class="btn-cancel edit-q-undo">Undo — keep current</button>' +
+              '<button type="button" class="btn-save edit-q-keep">Keep generated</button></div></div>';
+          diffEl.querySelector('.edit-q-undo').addEventListener('click', () => {
+            row._criteriaCandidate = null;
+            diffEl.innerHTML = '';
+          });
+          diffEl.querySelector('.edit-q-keep').addEventListener('click', () => {
+            const candidate = row._criteriaCandidate;
+            if (!candidate) return;
+            critEl.value = candidate.text;
+            row._criteriaGeneration = candidate.generation;
+            row._criteriaStructured = candidate.structured;
+            row._criteriaMeta = candidate.meta;
+            row._generatedCriteriaText = candidate.text.trim();
+            row._criteriaInputSignature = candidate.inputSignature;
+            row._criteriaCandidate = null;
+            diffEl.innerHTML = '';
+            renderRowCriteriaPreview();
+            button.textContent = 'Improve criteria';
+            refreshEditGuidanceWarnings();
+          });
+        } catch (err) {
+          alert(err.message);
+        } finally {
+          button.disabled = false;
+          button.textContent = row._criteriaGeneration ? 'Improve criteria' : original;
+        }
+      });
+      const feedbackHint = row.querySelector('.exam-opt-hint');
+      if (feedbackHint && currentTask && currentTask.task_mode === 'marked_task') {
+        feedbackHint.style.display = 'none';
+      }
       function applyType() {
         const isMc = typeSel.value === 'multiple_choice';
+        const supportsWrittenCriteria = !isMc && currentTask &&
+          (currentTask.task_mode === 'feedback_task' || currentTask.task_mode === 'marked_task');
         optsWrap.style.display = isMc ? '' : 'none';
-        critEl.style.display = isMc ? 'none' : '';
+        critEl.style.display = supportsWrittenCriteria ? '' : 'none';
+        critNote.style.display = supportsWrittenCriteria ? '' : 'none';
+        generateWrap.style.display = supportsWrittenCriteria ? '' : 'none';
+        previewEl.style.display = supportsWrittenCriteria ? '' : 'none';
+        diffEl.style.display = supportsWrittenCriteria ? '' : 'none';
+        if (supportsWrittenCriteria) {
+          critNote.textContent = currentTask.task_mode === 'marked_task'
+            ? 'Teacher-only: hidden while students work and revealed after grading.'
+            : 'Visible to students unless the task-level hide-criteria setting is on.';
+          critEl.placeholder = currentTask.task_mode === 'marked_task'
+            ? 'Teacher-only marking criteria for this written question — hidden until grading.'
+            : 'Marking criteria for this question — optional. Add them for criterion-by-criterion feedback.';
+        }
         if (isMc && optList.children.length === 0) {
           for (let i = 0; i < 4; i++) addEditOption(optList, qid);
         }
+        refreshEditGuidanceWarnings();
       }
       typeSel.addEventListener('change', applyType);
       row.querySelector('.exam-opt-add').addEventListener('click', () => {
@@ -1013,7 +1892,13 @@
           if (o.id === prefill.correct_option_id) opt.querySelector('.exam-opt-correct').checked = true;
         });
       }
-      row.querySelector('.edit-q-marks input').addEventListener('input', renumberEditQuestions);
+      if (prefill && prefill.criteria_text) row.querySelector('.edit-q-generate-btn').textContent = 'Improve criteria';
+      if (row._criteriaGeneration) row._criteriaInputSignature = rowCriteriaInputSignature();
+      renderRowCriteriaPreview();
+      row.querySelector('.edit-q-marks input').addEventListener('input', () => {
+        renumberEditQuestions();
+        row._invalidateCriteriaIfInputsChanged();
+      });
       row.querySelector('.exam-q-ctrl.up').addEventListener('click', () => {
         const prev = row.previousElementSibling;
         if (prev) list.insertBefore(row, prev);
@@ -1041,6 +1926,8 @@
         const marks = marksRaw ? parseFloat(marksRaw) : NaN;
         const type = row.querySelector('.edit-q-type').value === 'multiple_choice' ? 'multiple_choice' : 'text';
         const q = { id: row.dataset.qid, type, text, marks: Number.isFinite(marks) ? marks : NaN, attachments: row._attachments || [] };
+        const outcomeIds = selectedOutcomeIds(row.querySelector('.edit-outcome-map'));
+        q.outcome_ids = outcomeIds;
         if (type === 'multiple_choice') {
           const optEls = Array.from(row.querySelectorAll('.exam-q-options-list .exam-opt'));
           q.options = optEls.map((o) => ({
@@ -1052,11 +1939,251 @@
           q.correct_option_id = checked ? checked.dataset.oid : null;
         } else {
           const criteria = (row.querySelector('.edit-q-criteria').value || '').trim();
-          if (criteria) q.criteria_text = criteria;
+          if (criteria) {
+            q.criteria_text = criteria;
+            if (row._criteriaGeneration && criteria === row._generatedCriteriaText &&
+                row._criteriaInputSignatureFn &&
+                row._criteriaInputSignature === row._criteriaInputSignatureFn()) {
+              q.criteria_generation = row._criteriaGeneration;
+              q.criteria_structured = row._criteriaStructured;
+              q.criteria_generation_meta = row._criteriaMeta;
+            }
+          }
         }
         out.push(q);
       });
       return out;
+    }
+
+    function autoEditPartLabel(index) {
+      let label = '';
+      let value = index;
+      do {
+        label = String.fromCharCode(97 + (value % 26)) + label;
+        value = Math.floor(value / 26) - 1;
+      } while (value >= 0);
+      return '(' + label + ')';
+    }
+
+    function renumberEditMathsParts() {
+      const list = document.getElementById('editMathsPartsList');
+      if (!list) return;
+      const rows = Array.from(list.querySelectorAll('.edit-maths-part'));
+      let total = 0;
+      rows.forEach((row, index) => {
+        const number = row.querySelector('.exam-q-num');
+        const labelField = row.querySelector('.edit-part-label');
+        const label = (labelField.value || '').trim() || autoEditPartLabel(index);
+        if (number) number.textContent = 'Part ' + label;
+        if (labelField) labelField.placeholder = autoEditPartLabel(index);
+        const up = row.querySelector('.exam-q-ctrl.up');
+        const down = row.querySelector('.exam-q-ctrl.down');
+        const remove = row.querySelector('.exam-q-ctrl.remove');
+        if (up) up.disabled = index === 0;
+        if (down) down.disabled = index === rows.length - 1;
+        if (remove) remove.disabled = rows.length <= 1;
+        const marks = Number(row.querySelector('.edit-part-marks').value);
+        if (Number.isFinite(marks) && marks > 0) total += marks;
+      });
+      const totalDisplay = document.getElementById('editTotalMarks');
+      const totalField = document.getElementById('editMarks');
+      if (totalDisplay) totalDisplay.textContent = String(total);
+      if (totalField) totalField.value = total ? String(total) : '';
+      const guidanceEditor = document.getElementById('editFeedbackGuidance');
+      if (guidanceEditor && window.FeedbackGuidanceUI) {
+        FeedbackGuidanceUI.setScopes(guidanceEditor, rows.map((row, index) => ({
+          kind: 'part',
+          id: row.dataset.pid,
+          label: 'Part ' + ((row.querySelector('.edit-part-label').value || '').trim() || autoEditPartLabel(index)),
+        })));
+      }
+    }
+
+    function addEditMathsPart(prefill) {
+      const list = document.getElementById('editMathsPartsList');
+      if (!list) return null;
+      const row = document.createElement('div');
+      row.className = 'exam-q edit-maths-part';
+      row.dataset.pid = prefill && prefill.id ? prefill.id : makeQuestionId();
+      row._outcomeIds = prefill && Array.isArray(prefill.outcome_ids)
+        ? prefill.outcome_ids.slice()
+        : null;
+      row.innerHTML =
+        '<div class="exam-q-head">' +
+          '<span class="exam-q-num">Part</span>' +
+          '<input type="text" class="edit-part-label" style="width:76px;padding:6px 8px" placeholder="(a)" aria-label="Part label">' +
+          '<span class="spacer"></span>' +
+          '<button type="button" class="exam-q-ctrl up" title="Move up">&#8593;</button>' +
+          '<button type="button" class="exam-q-ctrl down" title="Move down">&#8595;</button>' +
+          '<button type="button" class="exam-q-ctrl remove" title="Remove part">&#215;</button>' +
+        '</div>' +
+        '<textarea class="exam-q-text edit-part-text" placeholder="The question for this part"></textarea>' +
+        '<div class="outcome-map"><label>Outcomes for this part</label>' +
+          '<select class="edit-outcome-map" multiple aria-label="Outcomes mapped to this part"></select>' +
+          '<div class="outcome-map-hint">All outcomes are selected for legacy parts by default. Select only what this part assesses; no selection means no outcome context. Hold Command or Ctrl to select more than one.</div>' +
+          '<button type="button" class="edit-map-all">Apply this mapping to all parts</button></div>' +
+        '<div class="exam-q-marks"><label>Marks</label><input type="number" min="1" step="1" class="edit-part-marks" value="1"></div>' +
+        '<textarea class="exam-q-text maths-private-field edit-part-worked" placeholder="Worked solution — optional, always hidden from students"></textarea>' +
+        '<div class="maths-private-note">Used as a private correctness anchor for feedback.</div>' +
+        '<textarea class="exam-q-text maths-private-field edit-part-guideline" placeholder="Marking guideline — optional, hidden until grading"></textarea>' +
+        '<div class="criteria-generate-row"><button type="button" class="btn-edit edit-part-generate">Generate marking guideline</button>' +
+          '<span style="font-size:12px;color:#6b7280">Uses this part, its marks and mapped outcomes.</span></div>' +
+        '<div class="edit-part-guideline-diff"></div>';
+      list.appendChild(row);
+
+      if (prefill) {
+        if (prefill.label) row.querySelector('.edit-part-label').value = prefill.label;
+        if (prefill.text) row.querySelector('.edit-part-text').value = prefill.text;
+        if (prefill.marks != null) row.querySelector('.edit-part-marks').value = prefill.marks;
+        if (prefill.worked_solution) row.querySelector('.edit-part-worked').value = prefill.worked_solution;
+        if (prefill.marking_guideline) {
+          row.querySelector('.edit-part-guideline').value = prefill.marking_guideline;
+          row.querySelector('.edit-part-generate').textContent = 'Improve marking guideline';
+        }
+      }
+
+      const outcomeMap = row.querySelector('.edit-outcome-map');
+      populateOutcomeMap(outcomeMap, row._outcomeIds);
+      row.querySelector('.edit-map-all').addEventListener(
+        'click',
+        () => applyEditOutcomeMappingToAll(row),
+      );
+      outcomeMap.addEventListener('change', () => {
+        row._outcomeIds = selectedOutcomeIds(outcomeMap);
+        row.querySelector('.edit-part-guideline-diff').innerHTML = '';
+      });
+      row.querySelector('.edit-part-label').addEventListener('input', renumberEditMathsParts);
+      row.querySelector('.edit-part-marks').addEventListener('input', renumberEditMathsParts);
+      row.querySelector('.exam-q-ctrl.up').addEventListener('click', () => {
+        const previous = row.previousElementSibling;
+        if (previous) list.insertBefore(row, previous);
+        renumberEditMathsParts();
+      });
+      row.querySelector('.exam-q-ctrl.down').addEventListener('click', () => {
+        const next = row.nextElementSibling;
+        if (next) list.insertBefore(next, row);
+        renumberEditMathsParts();
+      });
+      row.querySelector('.exam-q-ctrl.remove').addEventListener('click', () => {
+        if (list.children.length <= 1) return;
+        row.remove();
+        renumberEditMathsParts();
+      });
+      row.querySelector('.edit-part-generate').addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        const partText = row.querySelector('.edit-part-text').value.trim();
+        const marks = Number(row.querySelector('.edit-part-marks').value);
+        if (!partText) { alert('Enter this part question first.'); return; }
+        if (!Number.isFinite(marks) || marks < 1) { alert('Enter marks for this part first.'); return; }
+        if (validatedEditedOutcomesOrAlert() === null) return;
+        const title = document.getElementById('editTitle').value.trim();
+        const stem = (document.getElementById('editQuestion') && document.getElementById('editQuestion').value.trim()) || '';
+        const label = (row.querySelector('.edit-part-label').value || '').trim();
+        const current = row.querySelector('.edit-part-guideline').value.trim();
+        const original = button.textContent;
+        button.disabled = true;
+        button.textContent = 'Generating…';
+        try {
+          const res = await authFetch('/api/generate-marking-guideline', {
+            method: 'POST',
+            body: JSON.stringify({
+              title: title + (label ? ' — Part ' + label : ''),
+              question: [stem, label, partText].filter(Boolean).join('\n'),
+              course: document.getElementById('editCourse').value.trim(),
+              total_marks: marks,
+              outcomes: mappedOutcomesForRow(row),
+              worked_solution: row.querySelector('.edit-part-worked').value.trim() || null,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Failed to generate a marking guideline.');
+          const generated = data.marking_guideline || '';
+          const diff = row.querySelector('.edit-part-guideline-diff');
+          diff.innerHTML =
+            '<div class="criteria-diff"><div class="criteria-diff-title">Review generated changes</div>' +
+              '<div class="criteria-diff-grid">' +
+                '<div class="criteria-diff-col"><div class="criteria-diff-label">Current</div><div class="criteria-diff-text">' + e(current || 'No guideline yet') + '</div></div>' +
+                '<div class="criteria-diff-col"><div class="criteria-diff-label">Generated</div><div class="criteria-diff-text">' + e(generated) + '</div></div>' +
+              '</div><div class="criteria-diff-actions">' +
+                '<button type="button" class="btn-cancel edit-part-undo">Undo — keep current</button>' +
+                '<button type="button" class="btn-save edit-part-keep">Keep generated</button>' +
+              '</div></div>';
+          diff.querySelector('.edit-part-undo').addEventListener('click', () => { diff.innerHTML = ''; });
+          diff.querySelector('.edit-part-keep').addEventListener('click', () => {
+            row.querySelector('.edit-part-guideline').value = generated;
+            diff.innerHTML = '';
+            button.textContent = 'Improve marking guideline';
+          });
+        } catch (err) {
+          alert(err.message);
+        } finally {
+          button.disabled = false;
+          button.textContent = row.querySelector('.edit-part-guideline').value.trim()
+            ? 'Improve marking guideline'
+            : original;
+        }
+      });
+      renumberEditMathsParts();
+      return row;
+    }
+
+    function readEditMathsParts() {
+      const parts = [];
+      document.querySelectorAll('#editMathsPartsList .edit-maths-part').forEach((row, index) => {
+        const text = (row.querySelector('.edit-part-text').value || '').trim();
+        if (!text) return;
+        const marks = Number(row.querySelector('.edit-part-marks').value);
+        const label = (row.querySelector('.edit-part-label').value || '').trim() || autoEditPartLabel(index);
+        const part = {
+          id: row.dataset.pid,
+          label,
+          text,
+          marks: Number.isFinite(marks) ? marks : NaN,
+        };
+        const guideline = row.querySelector('.edit-part-guideline').value.trim();
+        const worked = row.querySelector('.edit-part-worked').value.trim();
+        const outcomeIds = selectedOutcomeIds(row.querySelector('.edit-outcome-map'));
+        if (guideline) part.marking_guideline = guideline;
+        if (worked) part.worked_solution = worked;
+        part.outcome_ids = outcomeIds;
+        parts.push(part);
+      });
+      return parts;
+    }
+
+    function currentEditTaskForPreflight() {
+      const proposed = { ...(currentTask || {}) };
+      const checked = editedOutcomeValidation(false);
+      proposed.outcomes = checked.outcomes || [];
+      if (document.getElementById('editQuestionsList')) {
+        proposed.questions = readEditQuestions();
+        proposed.parts = null;
+      }
+      if (document.getElementById('editMathsPartsList')) {
+        proposed.parts = readEditMathsParts();
+        proposed.questions = null;
+      }
+      const criteria = document.getElementById('editCriteria');
+      if (criteria) {
+        proposed.criteria_text = criteria.value.trim();
+        const generatedIsCurrent = !!(
+          editCriteriaState &&
+          editCriteriaState.generation &&
+          proposed.criteria_text === editCriteriaState.text &&
+          editCriteriaState.inputSignature === currentEditCriteriaInputSignature()
+        );
+        proposed.criteria_structured = generatedIsCurrent ? editCriteriaState.structured : null;
+      }
+      return proposed;
+    }
+
+    function refreshEditAlignmentSummary() {
+      const mount = document.getElementById('editAlignmentSummary');
+      if (!mount || !window.AuthoringPreflight || !currentTask) return;
+      AuthoringPreflight.renderSummary(
+        mount,
+        AuthoringPreflight.evaluate(taskAlignmentPayload(currentEditTaskForPreflight())),
+      );
     }
 
     // Read-only display of a multi-question task's questions (exam, or a take-home
@@ -1071,8 +2198,15 @@
         if (q.type === 'multiple_choice') html += '<span class="mq-q-type">Multiple choice</span>';
         html += '</div>';
         html += '<div class="mq-q-text">' + e(q.text || '') + '</div>';
+        html += mappedOutcomeSummaryHtml(task, q.outcome_ids);
         if (q.criteria_text && String(q.criteria_text).trim()) {
           html += '<div class="mq-q-crit"><span class="mq-q-crit-label">Marking criteria</span>' + e(q.criteria_text) + '</div>';
+          if (q.criteria_structured && typeof renderCriteriaUsePreview === 'function') {
+            html += renderCriteriaUsePreview(q.criteria_structured, e, {
+              total_marks: Number(q.marks),
+              rubric_kind: q.criteria_structured.generation && q.criteria_structured.generation.rubric_kind,
+            });
+          }
         }
         if (q.type === 'multiple_choice' && Array.isArray(q.options)) {
           html += '<div class="mq-q-crit"><span class="mq-q-crit-label">Answer feedback</span>';
@@ -1090,53 +2224,15 @@
       return html;
     }
 
-    // Limited edit panel for a task a student has started: only the fields that
-    // don't change what students answer against (title, due date, notes).
-    function renderLockedEditView(task) {
-      var html = '';
-      html += '<div class="locked-edit-note">A student has started this task, so its content is locked to protect their work. You can still change the title, due date and your feedback notes.</div>';
-      html += '<div class="detail-row"><div class="detail-label">Title</div>';
-      html += '<input class="edit-field" id="editTitle" value="' + e(task.title || '') + '"></div>';
-      html += '<div class="detail-row"><div class="detail-label">Due date</div>';
-      html += '<input class="edit-field" id="editDue" type="date" value="' + e(task.due_date || '') + '"></div>';
-      html += '<div class="detail-row"><div class="detail-label">Notes for feedback engine</div>';
-      html += '<textarea class="edit-field" id="editNotes">' + e(task.notes || '') + '</textarea></div>';
-      html += '<div class="edit-actions"><button class="btn-save" id="saveBtn" onclick="saveTaskLimited()">Save changes</button> <button class="btn-cancel" onclick="cancelEdit()">Cancel</button></div>';
-      return html;
-    }
-    async function saveTaskLimited() {
-      const btn = document.getElementById('saveBtn');
-      if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-      const titleEl = document.getElementById('editTitle');
-      const dueEl = document.getElementById('editDue');
-      const notesEl = document.getElementById('editNotes');
-      const updated = {
-        id: currentTask.id,
-        title: titleEl ? titleEl.value.trim() : (currentTask.title || ''),
-        due_date: dueEl ? (dueEl.value || null) : (currentTask.due_date || null),
-        notes: notesEl ? notesEl.value.trim() : (currentTask.notes || ''),
-      };
-      try {
-        const res = await authFetch('/api/task', { method: 'PUT', body: JSON.stringify(updated) });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to save');
-        Object.assign(currentTask, updated);
-        const h1 = document.querySelector('#taskHeader h1');
-        if (h1) h1.textContent = updated.title || 'Untitled task';
-        cancelEdit();
-      } catch (err) {
-        alert(err.message);
-        if (btn) { btn.disabled = false; btn.textContent = 'Save changes'; }
-      }
-    }
-    window.saveTaskLimited = saveTaskLimited;
-
     function renderEditView(task) {
-      // Once a student has started, the task's content is locked — show a
-      // limited panel (title / due date / notes only).
-      if (taskStarted) return renderLockedEditView(task);
       let html = '';
       var mqEdit = Array.isArray(task.questions) && task.questions.length > 0;
+      var mathsEdit = task.subject_type === 'maths';
+      var mathsPartsEdit = mathsEdit && Array.isArray(task.parts) && task.parts.length > 0;
+
+      if (taskStarted) {
+        html += '<div class="edit-warning-note"><strong>Student work already exists for this task.</strong><br>You can still edit any field. When you save, you’ll be asked to confirm because the changes may affect work students have started or submitted.</div>';
+      }
 
       html += '<div class="detail-row"><div class="detail-label">Title</div>';
       html += '<input class="edit-field" id="editTitle" value="' + e(task.title || '') + '"></div>';
@@ -1144,63 +2240,36 @@
       html += '<div class="detail-row"><div class="detail-label">Course</div>';
       html += '<input class="edit-field" id="editCourse" value="' + e(task.course || '') + '"></div>';
 
+      html += '<div class="detail-row"><div class="detail-label">Syllabus outcomes</div>';
+      html += '<div id="editOutcomeSelectorMount"></div>';
+      html += '<div class="outcomes-edit-hint">Search the official catalogue first. Use the custom or school fallback only when no official outcome applies. Outcomes provide curriculum context; they do not add hidden task requirements.</div>';
+      html += '<div class="outcomes-edit-issues" id="editOutcomesIssues" aria-live="polite"></div>';
+      html += '<div id="editAlignmentSummary" hidden aria-live="polite"></div></div>';
+
       if (mqEdit) {
-        // Take-home questions are editable in place until the first student
-        // submits; once anyone has answered (or for in-class exams once
-        // published), the set is locked and shown read-only.
-        // The full edit form only renders before the task has started, so the
-        // in-place question editor applies to take-home feedback tasks here.
-        var canEditQuestions = task.task_mode === 'feedback_task';
+        html += '<div class="detail-row"><div class="detail-label">Task instructions</div>';
+        html += '<textarea class="edit-field" id="editInstructions">' + e(task.instructions || '') + '</textarea></div>';
         html += '<div class="detail-row"><div class="detail-label">Questions</div><div>';
-        if (canEditQuestions) {
-          html += '<div id="editQuestionsList"></div>';
-          html += '<div class="exam-add-row"><button type="button" class="exam-add-btn" id="editAddQuestionBtn">+ Add question</button><div class="exam-total">Total: <span id="editTotalMarks">0</span> marks</div></div>';
-          html += '<div class="mq-note">Editable until the first student submits. The instructions above are the optional shared stem.</div>';
-        } else {
-          html += renderQuestionsListHtml(task);
-          html += '<div class="mq-note">Exam questions are set when you create the task.</div>';
-        }
+        html += '<div id="editQuestionsList"></div>';
+        html += '<div class="exam-add-row"><button type="button" class="exam-add-btn" id="editAddQuestionBtn">+ Add question</button><div class="exam-total">Total: <span id="editTotalMarks">0</span> marks</div></div>';
+        html += '<div class="mq-note">The instructions above are the optional shared stem.</div>';
+        html += '</div></div>';
+      } else if (mathsPartsEdit) {
+        html += '<div class="detail-row"><div class="detail-label">Shared question stem</div>';
+        html += '<textarea class="edit-field" id="editQuestion">' + e(task.question || '') + '</textarea>';
+        html += '<div class="mq-note">Optional. Each part below carries its own question, marks, private worked solution and marking guideline.</div></div>';
+        html += '<div class="detail-row"><div class="detail-label">Maths parts</div><div>';
+        html += '<div id="editMathsPartsList"></div>';
+        html += '<div class="exam-add-row"><button type="button" class="exam-add-btn" id="editAddMathsPartBtn">+ Add part</button><div class="exam-total">Total: <span id="editTotalMarks">0</span> marks</div></div>';
         html += '</div></div>';
       } else {
         html += '<div class="detail-row"><div class="detail-label">Task question</div>';
         html += '<textarea class="edit-field" id="editQuestion">' + e(task.question || '') + '</textarea></div>';
       }
 
-      html += '<div class="detail-row"><div class="detail-label">Task type</div>';
-      html += '<div class="task-types" id="editTypePills">';
-      var TYPES = [
-        'Short written response',
-        'Extended written response',
-        'Analytical essay',
-        'Comparative response',
-        'Source or stimulus analysis',
-        'Report or proposal',
-        'Practical or scientific report',
-        'Case-study response',
-        'Imaginative or discursive composition',
-        'Reflection or rationale',
-        'Audience-specific composition',
-        'Design or project evaluation',
-        'Language composition',
-        'VET evidence response',
-        'Mixed written responses'
-      ];
-      var currentType = (task.task_type || '').trim();
-      var LEGACY_TYPE_MAP = {
-        'essay': 'Analytical essay',
-        'short answer': 'Short written response',
-        'report': 'Report or proposal',
-        'case study': 'Case-study response'
-      };
-      currentType = LEGACY_TYPE_MAP[currentType.toLowerCase()] || currentType;
-      TYPES.forEach(function(t) {
-        var sel = currentType.toLowerCase() === t.toLowerCase() ? ' selected' : '';
-        html += '<button type="button" class="task-type' + sel + '" onclick="selectEditType(this)">' + e(t) + '</button>';
-      });
-      html += '</div></div>';
-
       html += '<div class="detail-row"><div class="detail-label">Total marks</div>';
-      html += '<input class="edit-field" id="editMarks" type="number" value="' + e(String(task.total_marks || '')) + '"' + (mqEdit ? ' readonly title="Auto-summed from the question marks"' : '') + '></div>';
+      html += '<input class="edit-field" id="editMarks" type="number" value="' + e(String(task.total_marks || '')) + '"' +
+        ((mqEdit || mathsPartsEdit) ? ' readonly title="Auto-summed from the question or part marks"' : '') + '></div>';
 
       html += '<div class="detail-row"><div class="detail-label">Due date</div>';
       html += '<input class="edit-field" id="editDue" type="date" value="' + e(task.due_date || '') + '"></div>';
@@ -1214,14 +2283,29 @@
       // Multi-question take-home authors criteria PER QUESTION (shown in the
       // Questions block above); exams have none. Only single-question tasks have
       // a task-level criteria field.
-      if (!mqEdit) {
+      if (!mqEdit && !mathsEdit) {
         html += '<div class="detail-row"><div class="detail-label">Marking criteria</div>';
         const criteriaVal = task.criteria_text || (task.criteria || []).map(c => c.name + (c.marks ? ' (' + c.marks + ' marks)' : '')).join('\n');
-        html += '<textarea class="edit-field" id="editCriteria" style="min-height:120px">' + e(criteriaVal) + '</textarea></div>';
+        html += '<div class="criteria-generate-row"><button type="button" class="btn-edit" id="editGenerateCriteriaBtn">' + (criteriaVal ? 'Improve criteria' : 'Generate criteria') + '</button>';
+        html += '<span style="font-size:12px;color:#6b7280">Uses the current question, marks and edited syllabus outcomes.</span></div>';
+        html += '<textarea class="edit-field" id="editCriteria" style="min-height:120px">' + e(criteriaVal) + '</textarea>';
+        html += '<div id="editCriteriaUsePreview"></div><div id="editCriteriaDiff"></div></div>';
+      } else if (mathsEdit && !mathsPartsEdit) {
+        html += '<div class="detail-row"><div class="detail-label">Marking guideline (private)</div>';
+        html += '<div class="criteria-generate-row"><button type="button" class="btn-edit" id="editGenerateMarkingGuidelineBtn">' +
+          (task.marking_guideline ? 'Improve marking guideline' : 'Generate marking guideline') + '</button>';
+        html += '<span style="font-size:12px;color:#6b7280">Uses the current question, marks, edited outcomes and worked solution.</span></div>';
+        html += '<textarea class="edit-field maths-private-field" id="editMarkingGuideline" style="min-height:120px">' + e(task.marking_guideline || '') + '</textarea>';
+        html += '<div class="maths-private-note">Hidden while students work; used to diagnose missing or incomplete steps.</div>';
+        html += '<div id="editMarkingGuidelineDiff"></div></div>';
+        html += '<div class="detail-row"><div class="detail-label">Worked solution (private)</div>';
+        html += '<textarea class="edit-field maths-private-field" id="editWorkedSolution" style="min-height:120px">' + e(task.worked_solution || '') + '</textarea>';
+        html += '<div class="maths-private-note">Always hidden from students. Used only as a correctness anchor for feedback.</div></div>';
       }
 
-      html += '<div class="detail-row"><div class="detail-label">Notes for feedback engine</div>';
-      html += '<textarea class="edit-field" id="editNotes">' + e(task.notes || '') + '</textarea></div>';
+      html += '<div class="detail-row"><div class="detail-label">Feedback guidance (private)</div>';
+      html += '<div style="font-size:12.5px;color:#786b60;margin-bottom:8px">Changes apply to future AI feedback only. Guidance cannot add a hidden requirement.</div>';
+      html += '<div id="editFeedbackGuidance"></div></div>';
 
       html += '<div class="detail-row"><div class="detail-label">Attached materials</div>';
       html += '<div id="editAttachments"></div></div>';
@@ -1269,17 +2353,293 @@
       btn.textContent = panel.classList.contains('visible') ? 'Hide details' : 'View details';
     }
 
-    function selectEditType(el) {
-      const container = document.getElementById('editTypePills');
-      if (!container) return;
-      container.querySelectorAll('.task-type').forEach(t => t.classList.remove('selected'));
-      el.classList.add('selected');
+    let editAttachments = [];
+    let editCriteriaState = null;
+    let editCriteriaCandidate = null;
+
+    function currentEditCriteriaInputSignature() {
+      const marks = document.getElementById('editMarks');
+      const question = document.getElementById('editQuestion');
+      return JSON.stringify({
+        title: (document.getElementById('editTitle') && document.getElementById('editTitle').value.trim()) || '',
+        question: (question && question.value.trim()) || '',
+        course: (document.getElementById('editCourse') && document.getElementById('editCourse').value.trim()) || '',
+        total_marks: marks ? Number(marks.value) : null,
+        outcomes: editedOutcomeValidation(false).outcomes || [],
+      });
     }
 
-    let editAttachments = [];
+    function renderEditCriteriaPreview() {
+      const mount = document.getElementById('editCriteriaUsePreview');
+      if (!mount) return;
+      mount.innerHTML = editCriteriaState && editCriteriaState.structured && typeof renderCriteriaUsePreview === 'function'
+        ? renderCriteriaUsePreview(editCriteriaState.structured, e, {
+            total_marks: Number(document.getElementById('editMarks') && document.getElementById('editMarks').value),
+            rubric_kind: editCriteriaState.meta && editCriteriaState.meta.rubric_kind,
+          })
+        : '';
+    }
+
+    function invalidateEditCriteriaIfInputsChanged() {
+      closeCriteriaDiff();
+      if (
+        editCriteriaState &&
+        (!editCriteriaState.inputSignature ||
+          editCriteriaState.inputSignature !== currentEditCriteriaInputSignature())
+      ) {
+        editCriteriaState = null;
+        renderEditCriteriaPreview();
+      }
+      document.querySelectorAll('#editQuestionsList .edit-q').forEach((row) => {
+        if (typeof row._invalidateCriteriaIfInputsChanged === 'function') {
+          row._invalidateCriteriaIfInputsChanged();
+        }
+      });
+    }
+
+    function closeCriteriaDiff() {
+      editCriteriaCandidate = null;
+      const mount = document.getElementById('editCriteriaDiff');
+      if (mount) mount.innerHTML = '';
+    }
+
+    function keepGeneratedCriteria() {
+      if (!editCriteriaCandidate) return;
+      const field = document.getElementById('editCriteria');
+      field.value = editCriteriaCandidate.text;
+      editCriteriaState = {
+        text: editCriteriaCandidate.text.trim(),
+        structured: editCriteriaCandidate.structured,
+        generation: editCriteriaCandidate.generation,
+        meta: editCriteriaCandidate.meta,
+        inputSignature: editCriteriaCandidate.inputSignature,
+      };
+      closeCriteriaDiff();
+      renderEditCriteriaPreview();
+      const btn = document.getElementById('editGenerateCriteriaBtn');
+      if (btn) btn.textContent = 'Improve criteria';
+      refreshEditGuidanceWarnings();
+    }
+
+    function showCriteriaDiff(before, candidate) {
+      const mount = document.getElementById('editCriteriaDiff');
+      if (!mount) return;
+      editCriteriaCandidate = candidate;
+      mount.innerHTML =
+        '<div class="criteria-diff"><div class="criteria-diff-title">Review generated changes</div>' +
+          '<div class="criteria-diff-grid">' +
+            '<div class="criteria-diff-col"><div class="criteria-diff-label">Current</div><div class="criteria-diff-text">' + e(before || 'No criteria yet') + '</div></div>' +
+            '<div class="criteria-diff-col"><div class="criteria-diff-label">Generated</div><div class="criteria-diff-text">' + e(candidate.text) + '</div></div>' +
+          '</div>' +
+          (typeof renderCriteriaUsePreview === 'function'
+            ? renderCriteriaUsePreview(candidate.structured, e, {
+                total_marks: candidate.meta && candidate.meta.total_marks,
+                rubric_kind: candidate.meta && candidate.meta.rubric_kind,
+              })
+            : '') +
+          '<div class="criteria-diff-actions">' +
+            '<button type="button" class="btn-cancel" onclick="closeCriteriaDiff()">Undo — keep current</button>' +
+            '<button type="button" class="btn-save" onclick="keepGeneratedCriteria()">Keep generated</button>' +
+          '</div></div>';
+    }
+
+    async function generateEditCriteria() {
+      const button = document.getElementById('editGenerateCriteriaBtn');
+      const title = document.getElementById('editTitle').value.trim();
+      const question = document.getElementById('editQuestion').value.trim();
+      const totalMarks = Number(document.getElementById('editMarks').value);
+      if (!title) { alert('Add a task title first.'); return; }
+      if (!question) { alert('Enter the task question first.'); return; }
+      if (!Number.isFinite(totalMarks) || totalMarks < 1) { alert('Enter the total marks first.'); return; }
+      if (validatedEditedOutcomesOrAlert() === null) return;
+      const requestInputSignature = currentEditCriteriaInputSignature();
+      const original = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Generating…';
+      try {
+        const res = await authFetch('/api/generate-criteria', {
+          method: 'POST',
+          body: JSON.stringify({
+            title,
+            question,
+            course: document.getElementById('editCourse').value.trim(),
+            total_marks: totalMarks,
+            outcomes: editedOutcomeValidation(false).outcomes || [],
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to generate criteria.');
+        if (currentEditCriteriaInputSignature() !== requestInputSignature) {
+          throw new Error('The task changed while generation was running. Generate again with the current inputs.');
+        }
+        showCriteriaDiff(document.getElementById('editCriteria').value.trim(), {
+          text: data.criteria_text || '',
+          structured: data.criteria_structured || null,
+          generation: data.criteria_generation || null,
+          meta: {
+            ...(data.criteria_generation_meta || data.generation_meta || {}),
+            rubric_kind: data.rubric_kind,
+          },
+          inputSignature: requestInputSignature,
+        });
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        button.disabled = false;
+        button.textContent = original;
+      }
+    }
+
+    async function generateEditMarkingGuideline() {
+      const button = document.getElementById('editGenerateMarkingGuidelineBtn');
+      const title = document.getElementById('editTitle').value.trim();
+      const question = document.getElementById('editQuestion').value.trim();
+      const totalMarks = Number(document.getElementById('editMarks').value);
+      if (!title) { alert('Add a task title first.'); return; }
+      if (!question) { alert('Enter the maths question first.'); return; }
+      if (!Number.isFinite(totalMarks) || totalMarks < 1) { alert('Enter the total marks first.'); return; }
+      if (validatedEditedOutcomesOrAlert() === null) return;
+      const current = document.getElementById('editMarkingGuideline').value.trim();
+      const original = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Generating…';
+      try {
+        const res = await authFetch('/api/generate-marking-guideline', {
+          method: 'POST',
+          body: JSON.stringify({
+            title,
+            question,
+            course: document.getElementById('editCourse').value.trim(),
+            total_marks: totalMarks,
+            outcomes: editedOutcomeValidation(false).outcomes || [],
+            worked_solution: document.getElementById('editWorkedSolution').value.trim() || null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to generate a marking guideline.');
+        const generated = data.marking_guideline || '';
+        const mount = document.getElementById('editMarkingGuidelineDiff');
+        mount.innerHTML =
+          '<div class="criteria-diff"><div class="criteria-diff-title">Review generated changes</div>' +
+            '<div class="criteria-diff-grid">' +
+              '<div class="criteria-diff-col"><div class="criteria-diff-label">Current</div><div class="criteria-diff-text">' + e(current || 'No guideline yet') + '</div></div>' +
+              '<div class="criteria-diff-col"><div class="criteria-diff-label">Generated</div><div class="criteria-diff-text">' + e(generated) + '</div></div>' +
+            '</div><div class="criteria-diff-actions">' +
+              '<button type="button" class="btn-cancel" id="editMarkingGuidelineUndo">Undo — keep current</button>' +
+              '<button type="button" class="btn-save" id="editMarkingGuidelineKeep">Keep generated</button>' +
+            '</div></div>';
+        document.getElementById('editMarkingGuidelineUndo').addEventListener('click', () => {
+          mount.innerHTML = '';
+        });
+        document.getElementById('editMarkingGuidelineKeep').addEventListener('click', () => {
+          document.getElementById('editMarkingGuideline').value = generated;
+          mount.innerHTML = '';
+          button.textContent = 'Improve marking guideline';
+        });
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        button.disabled = false;
+        button.textContent = document.getElementById('editMarkingGuideline').value.trim()
+          ? 'Improve marking guideline'
+          : original;
+      }
+    }
+
     function enterEditMode() {
       const panel = document.getElementById('detailsPanel');
       panel.innerHTML = renderEditView(currentTask);
+      if (editOutcomeSelector && typeof editOutcomeSelector.destroy === 'function') {
+        editOutcomeSelector.destroy();
+      }
+      editOutcomeSelector = null;
+      editCriteriaCandidate = null;
+      editCriteriaState = currentTask.criteria_structured ? {
+        text: String(currentTask.criteria_text || '').trim(),
+        structured: currentTask.criteria_structured,
+        generation: currentTask.criteria_generation || null,
+        meta: currentTask.criteria_generation_meta || (currentTask.criteria_structured && currentTask.criteria_structured.generation) || null,
+        inputSignature: null,
+      } : null;
+      const criteriaField = document.getElementById('editCriteria');
+      if (criteriaField) {
+        criteriaField.addEventListener('input', () => {
+          closeCriteriaDiff();
+          if (editCriteriaState && criteriaField.value.trim() !== editCriteriaState.text) {
+            editCriteriaState = null;
+            renderEditCriteriaPreview();
+          }
+        });
+      }
+      const criteriaGenerateButton = document.getElementById('editGenerateCriteriaBtn');
+      if (criteriaGenerateButton) criteriaGenerateButton.addEventListener('click', generateEditCriteria);
+      const markingGuidelineGenerateButton = document.getElementById('editGenerateMarkingGuidelineBtn');
+      if (markingGuidelineGenerateButton) {
+        markingGuidelineGenerateButton.addEventListener('click', generateEditMarkingGuideline);
+      }
+      const courseField = document.getElementById('editCourse');
+      const outcomeSelectorMount = document.getElementById('editOutcomeSelectorMount');
+      if (outcomeSelectorMount && window.OutcomeSelector) {
+        editOutcomeSelector = OutcomeSelector.create(outcomeSelectorMount, {
+          initialOutcomes: currentTask.outcomes || [],
+          initialSyllabusRef: currentTask.syllabus_ref || null,
+          initialCourse: currentTask.course || '',
+          courseInput: courseField,
+          authFetch,
+          maxOutcomes: window.TaskOutcomes ? TaskOutcomes.MAX_TASK_OUTCOMES : 12,
+          onChange: () => {
+            renderEditedOutcomeIssues();
+            refreshEditOutcomeMappings();
+            invalidateEditCriteriaIfInputsChanged();
+          },
+        });
+      }
+      if (courseField) {
+        courseField.addEventListener('input', () => {
+          renderEditedOutcomeIssues();
+          invalidateEditCriteriaIfInputsChanged();
+          const guidanceEditor = document.getElementById('editFeedbackGuidance');
+          if (guidanceEditor && window.FeedbackGuidanceUI) {
+            FeedbackGuidanceUI.setContext(guidanceEditor, {
+              subjectType: currentTask.subject_type,
+              course: courseField.value,
+            });
+          }
+        });
+      }
+      const titleField = document.getElementById('editTitle');
+      if (titleField) titleField.addEventListener('input', invalidateEditCriteriaIfInputsChanged);
+      const questionField = document.getElementById('editQuestion');
+      if (questionField) {
+        questionField.addEventListener('input', invalidateEditCriteriaIfInputsChanged);
+      }
+      const marksField = document.getElementById('editMarks');
+      if (marksField) marksField.addEventListener('input', invalidateEditCriteriaIfInputsChanged);
+      renderEditedOutcomeIssues();
+      renderEditCriteriaPreview();
+      if (window.FeedbackGuidanceUI) {
+        FeedbackGuidanceUI.mount(document.getElementById('editFeedbackGuidance'), {
+          value: currentTask.feedback_guidance,
+          legacyText: currentTask.notes,
+          scopes: feedbackGuidanceScopesForTask(currentTask),
+          subjectType: currentTask.subject_type,
+          course: currentTask.course,
+          getVisibleContext: editGuidanceVisibleContext,
+          onPromoteRequirement: promoteEditGuidanceRequirement,
+        });
+      }
+      if (panel._feedbackGuidanceWarningHandler) {
+        panel.removeEventListener('input', panel._feedbackGuidanceWarningHandler);
+      }
+      panel._feedbackGuidanceWarningHandler = (event) => {
+        const target = event.target;
+        if (target && target.matches && target.matches(
+          '#editQuestion, #editInstructions, #editCriteria, #editHideCriteriaToggle, .edit-q-text, .edit-q-criteria, .edit-part-text'
+        )) {
+          refreshEditGuidanceWarnings();
+        }
+      };
+      panel.addEventListener('input', panel._feedbackGuidanceWarningHandler);
       const typedToggle = document.getElementById('editTypedOnlyToggle');
       const typedCard = document.getElementById('editTypedOnlyCard');
       if (typedToggle && typedCard) {
@@ -1305,6 +2665,34 @@
         const addBtn = document.getElementById('editAddQuestionBtn');
         if (addBtn) addBtn.addEventListener('click', () => addEditQuestion());
       }
+      const editMathsPartsList = document.getElementById('editMathsPartsList');
+      if (editMathsPartsList) {
+        (currentTask.parts || []).forEach((part) => addEditMathsPart(part));
+        if (editMathsPartsList.children.length === 0) addEditMathsPart();
+        renumberEditMathsParts();
+        const addPartButton = document.getElementById('editAddMathsPartBtn');
+        if (addPartButton) addPartButton.addEventListener('click', () => addEditMathsPart());
+      }
+      // A stored generated candidate remains eligible for the server fast path
+      // only while all of its authoring inputs are unchanged.
+      if (editCriteriaState && editCriteriaState.generation) {
+        editCriteriaState.inputSignature = currentEditCriteriaInputSignature();
+      }
+      let alignmentTimer = null;
+      const scheduleAlignmentRefresh = () => {
+        clearTimeout(alignmentTimer);
+        alignmentTimer = setTimeout(refreshEditAlignmentSummary, 0);
+      };
+      if (panel._alignmentInputHandler) {
+        panel.removeEventListener('input', panel._alignmentInputHandler);
+        panel.removeEventListener('change', panel._alignmentInputHandler);
+        panel.removeEventListener('click', panel._alignmentInputHandler);
+      }
+      panel._alignmentInputHandler = scheduleAlignmentRefresh;
+      panel.addEventListener('input', panel._alignmentInputHandler);
+      panel.addEventListener('change', panel._alignmentInputHandler);
+      panel.addEventListener('click', panel._alignmentInputHandler);
+      refreshEditAlignmentSummary();
     }
 
     async function deleteTask() {
@@ -1417,6 +2805,11 @@
     }
 
     async function togglePublish(publish) {
+      if (publish && !runTaskPublicationPreflight(
+        currentTask,
+        'Publish this task',
+        'taskAlignmentSummary',
+      )) return;
       if (!publish && currentTask.lti_line_item_url) {
         if (!confirm('Unpublish this task in ProofReady?\n\nThe linked Canvas assignment will remain published until you change it separately in Canvas.')) return;
       }
@@ -1449,8 +2842,51 @@
     }
 
     function cancelEdit() {
+      if (editOutcomeSelector && typeof editOutcomeSelector.destroy === 'function') {
+        editOutcomeSelector.destroy();
+      }
+      editOutcomeSelector = null;
       const panel = document.getElementById('detailsPanel');
       panel.innerHTML = renderDetailsView(currentTask);
+      refreshStoredTaskAlignmentSummary();
+    }
+
+    const STUDENT_ACTIVITY_EDIT_WARNING =
+      'One or more students have already started or submitted work for this task.\n\n' +
+      'Changing the task now may mean their existing work no longer matches the task. ' +
+      'Do you still want to save these changes?';
+
+    async function saveTaskUpdate(updated) {
+      let activityConfirmed = false;
+      if (taskStarted) {
+        activityConfirmed = confirm(STUDENT_ACTIVITY_EDIT_WARNING);
+        if (!activityConfirmed) return null;
+      }
+
+      async function send() {
+        const body = activityConfirmed
+          ? { ...updated, confirm_student_activity: true }
+          : updated;
+        const res = await authFetch('/api/task', {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        return { res, data };
+      }
+
+      let result = await send();
+      // A student may have started after this page loaded. The server is the
+      // final guard, so surface the same confirmation and retry only on consent.
+      if (result.res.status === 409 && result.data.code === 'TASK_HAS_STUDENT_ACTIVITY') {
+        activityConfirmed = confirm(STUDENT_ACTIVITY_EDIT_WARNING);
+        if (!activityConfirmed) return null;
+        result = await send();
+      }
+      if (!result.res.ok) {
+        throw new Error(result.data.error || 'Failed to save');
+      }
+      return result.data;
     }
 
     async function saveTask() {
@@ -1458,7 +2894,6 @@
       btn.disabled = true;
       btn.textContent = 'Saving...';
 
-      const selectedTypeEl = document.querySelector('#editTypePills .task-type.selected');
       const typedToggleEl = document.getElementById('editTypedOnlyToggle');
       const hideCriteriaToggleEl = document.getElementById('editHideCriteriaToggle');
       // Multi-question tasks render no scalar question / task-level criteria /
@@ -1466,25 +2901,70 @@
       // can't crash the save, and never send those keys (which would clobber the
       // questions[] state or override the auto-summed total).
       const mqSave = Array.isArray(currentTask.questions) && currentTask.questions.length > 0;
+      const mathsPartsSave = currentTask.subject_type === 'maths' &&
+        Array.isArray(currentTask.parts) && currentTask.parts.length > 0;
       const qEl = document.getElementById('editQuestion');
       const critEl = document.getElementById('editCriteria');
       const marksEl = document.getElementById('editMarks');
+      const instructionsEl = document.getElementById('editInstructions');
+      const outcomeCheck = renderEditedOutcomeIssues();
+      if (!outcomeCheck.ok) {
+        const errors = (outcomeCheck.issues || [])
+          .filter((issue) => issue.severity === 'error')
+          .slice(0, 3)
+          .map((issue) => issue.message);
+        alert(errors.join('\n\n') || 'Check the syllabus outcomes before saving.');
+        btn.disabled = false;
+        btn.textContent = 'Save changes';
+        focusEditedOutcomeSelector();
+        return;
+      }
+      const guidanceEditor = document.getElementById('editFeedbackGuidance');
+      const guidanceCheck = window.FeedbackGuidanceUI
+        ? FeedbackGuidanceUI.validate(FeedbackGuidanceUI.read(guidanceEditor), guidanceEditor)
+        : { ok: true, value: { version: 1, items: [] } };
+      if (!guidanceCheck.ok) {
+        alert(guidanceCheck.error);
+        btn.disabled = false;
+        btn.textContent = 'Save changes';
+        return;
+      }
       const updated = {
         id: currentTask.id,
+        expected_task_version: Number(currentTask.task_version) || 1,
         title: document.getElementById('editTitle').value.trim(),
         course: document.getElementById('editCourse').value.trim(),
-        task_type: selectedTypeEl ? selectedTypeEl.textContent.trim() : null,
         due_date: document.getElementById('editDue').value || null,
-        notes: document.getElementById('editNotes').value.trim(),
-        outcomes: currentTask.outcomes || [],
+        feedback_guidance: guidanceCheck.value,
+        notes: window.FeedbackGuidanceUI
+          ? FeedbackGuidanceUI.legacySummary(guidanceCheck.value, guidanceEditor)
+          : null,
+        outcomes: outcomeCheck.outcomes || [],
+        syllabus_ref: outcomeCheck.syllabus_ref || null,
         criteria: [],
         typed_response_only: typedToggleEl ? typedToggleEl.checked : true,
         hide_criteria_from_students: hideCriteriaToggleEl ? hideCriteriaToggleEl.checked : false,
         attachments: editAttachments,
       };
+      if (instructionsEl) updated.instructions = instructionsEl.value.trim() || null;
       if (qEl) updated.question = qEl.value.trim();
-      if (critEl) updated.criteria_text = critEl.value.trim();
-      if (marksEl && !mqSave) updated.total_marks = marksEl.value || null;
+      const markingGuidelineEl = document.getElementById('editMarkingGuideline');
+      const workedSolutionEl = document.getElementById('editWorkedSolution');
+      if (markingGuidelineEl) updated.marking_guideline = markingGuidelineEl.value.trim();
+      if (workedSolutionEl) updated.worked_solution = workedSolutionEl.value.trim();
+      if (critEl) {
+        updated.criteria_text = critEl.value.trim();
+        const fastPathValid = !!(
+          editCriteriaState &&
+          editCriteriaState.generation &&
+          updated.criteria_text === editCriteriaState.text &&
+          editCriteriaState.inputSignature === currentEditCriteriaInputSignature()
+        );
+        updated.criteria_structured = fastPathValid ? editCriteriaState.structured : null;
+        updated.criteria_generation = fastPathValid ? editCriteriaState.generation : null;
+        updated.criteria_generation_meta = fastPathValid ? editCriteriaState.meta : null;
+      }
+      if (marksEl && !mqSave && !mathsPartsSave) updated.total_marks = marksEl.value || null;
       const allowAttachToggleEl = document.getElementById('editAllowAttachToggle');
       if (allowAttachToggleEl) updated.allow_student_attachments = allowAttachToggleEl.checked;
       // Time limit is editable for in-class exams only; send it (null clears).
@@ -1503,22 +2983,56 @@
           if (qs[i].type === 'multiple_choice') {
             if (!qs[i].options || qs[i].options.length < 2) { fail('Question ' + (i + 1) + ' needs at least two answer options.'); return; }
             if (!qs[i].correct_option_id) { fail('Question ' + (i + 1) + ' needs the correct answer selected.'); return; }
-            if (qs[i].options.some((option) => !option.feedback)) { fail('Question ' + (i + 1) + ' needs student feedback for every answer option.'); return; }
+            if (currentTask.task_mode === 'feedback_task' && qs[i].options.some((option) => !option.feedback)) {
+              fail('Question ' + (i + 1) + ' needs student feedback for every answer option.');
+              return;
+            }
           }
         }
         updated.questions = qs;
       }
+      if (document.getElementById('editMathsPartsList')) {
+        const parts = readEditMathsParts();
+        const fail = (msg) => { alert(msg); btn.disabled = false; btn.textContent = 'Save changes'; };
+        if (parts.length === 0) { fail('Add at least one maths part with question text.'); return; }
+        for (let i = 0; i < parts.length; i++) {
+          if (!(parts[i].marks > 0)) {
+            fail('Part ' + (i + 1) + ' needs a mark value greater than zero.');
+            return;
+          }
+        }
+        updated.parts = parts;
+      }
+
+      if (
+        currentTask.published_at &&
+        !runTaskPublicationPreflight(
+          { ...currentTask, ...updated },
+          'Save changes to this published task',
+          'editAlignmentSummary',
+        )
+      ) {
+        btn.disabled = false;
+        btn.textContent = 'Save changes';
+        return;
+      }
 
       try {
-        const res = await authFetch('/api/task', {
-          method: 'PUT',
-          body: JSON.stringify(updated),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to save');
+        const data = await saveTaskUpdate(updated);
+        if (!data) {
+          btn.disabled = false;
+          btn.textContent = 'Save changes';
+          return;
+        }
 
-        // Update local state
-        Object.assign(currentTask, updated);
+        // Update local state. Newer API versions return the fully updated task;
+        // fall back to the submitted fields during a rolling deployment.
+        Object.assign(currentTask, data.task || updated);
+        if (!data.task && editCriteriaState && updated.criteria_generation) {
+          currentTask.criteria_structured = editCriteriaState.structured;
+          currentTask.criteria_generation = editCriteriaState.generation;
+          currentTask.criteria_generation_meta = editCriteriaState.meta;
+        }
         currentTask.teacher_attachments = editAttachments;
         if (window.Attachments) {
           Attachments.renderAttachmentList(document.getElementById('taskMaterials'), {
@@ -1534,11 +3048,22 @@
         if (courseEl) courseEl.textContent = updated.course || '';
 
         const questionEl = headerEl.querySelector('.task-question');
-        if (questionEl) questionEl.innerHTML = mqSave
-          ? renderQuestionsListHtml(currentTask)
-          : renderTaskDescription(updated.question || '', e);
+        if (questionEl) {
+          if (mqSave) {
+            questionEl.innerHTML = renderQuestionsListHtml(currentTask);
+          } else if (mathsPartsSave) {
+            questionEl.innerHTML =
+              (currentTask.question ? renderTaskDescription(currentTask.question, e) : '') +
+              renderMathsPartsListHtml(currentTask, false);
+          } else {
+            questionEl.innerHTML = renderTaskDescription(updated.question || '', e);
+          }
+        }
 
         cancelEdit();
+        if (Array.isArray(data.authoring_warnings) && data.authoring_warnings.length) {
+          alert('Task saved. Please review:\n\n' + data.authoring_warnings.slice(0, 5).join('\n'));
+        }
       } catch (err) {
         alert(err.message);
         btn.disabled = false;

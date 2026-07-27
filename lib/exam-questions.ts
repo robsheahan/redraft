@@ -2,9 +2,10 @@
  * Multi-question in-class exams — shared types + server-side validation.
  *
  * A marked_task (essay subject) may carry an ordered `questions` array instead
- * of a single scalar `question`. Each question is text or multiple-choice. This
- * file owns the question/answer/mark types and the create/update validator used
- * by api/task.ts.
+ * of a single scalar `question`. Each question is text or multiple-choice;
+ * written questions may carry private pre-grading marking criteria. This file
+ * owns the question/answer/mark types and the create/update validator used by
+ * api/task.ts.
  *
  * The MC answer key (`correct_option_id`) is preserved here and stored on the
  * task. It is the highest-severity thing in the feature: it must NEVER reach a
@@ -35,14 +36,25 @@ export interface ExamQuestion {
   text: string;
   marks: number;
   attachments: ExamAttachment[];
+  /** text only — optional per-question marking criteria. */
+  criteria_text?: string;
+  /** Server-validated authoring structure retained for teacher marking. */
+  criteria_structured?: unknown;
+  /** Generated candidate revalidated by api/task before persistence. */
+  criteria_generation?: unknown;
+  /** Server-issued metadata for the validated generated candidate. */
+  criteria_generation_meta?: unknown;
   /** multiple_choice only */
   options?: ExamOption[];
   /** multiple_choice only — the answer key. Never sent to students pre-grading. */
   correct_option_id?: string;
+  /** Canonical task-outcome ids explicitly mapped to this question. */
+  outcome_ids?: string[];
 }
 
 export const MAX_QUESTIONS = 20;
 const MAX_QUESTION_TEXT = 5000;
+const MAX_CRITERIA_TEXT = 5000;
 const MIN_OPTIONS = 2;
 const MAX_OPTIONS = 6;
 const MAX_OPTION_TEXT = 1000;
@@ -108,6 +120,13 @@ export function validateExamQuestions(raw: unknown): { error: string } | Validat
 
     const type: ExamQuestionType = q?.type === 'multiple_choice' ? 'multiple_choice' : 'text';
     const attachments = cleanAttachments(q?.attachments);
+    const hasOutcomeMapping = Object.prototype.hasOwnProperty.call(q || {}, 'outcome_ids');
+    const outcomeIds = Array.isArray(q?.outcome_ids)
+      ? Array.from(new Set(q.outcome_ids
+          .map((value: unknown) => typeof value === 'string' ? value.trim() : '')
+          .filter(Boolean)))
+          .slice(0, 12) as string[]
+      : [];
 
     if (type === 'multiple_choice') {
       const rawOptions = Array.isArray(q?.options) ? q.options : [];
@@ -130,9 +149,50 @@ export function validateExamQuestions(raw: unknown): { error: string } | Validat
       if (!correct || !seenOptionIds.has(correct)) {
         return { error: `Question ${n} needs a correct answer selected.` };
       }
-      out.push({ id, type, text, marks, attachments, options, correct_option_id: correct });
+      out.push({
+        id,
+        type,
+        text,
+        marks,
+        attachments,
+        options,
+        correct_option_id: correct,
+        ...(hasOutcomeMapping ? { outcome_ids: outcomeIds } : {}),
+      });
     } else {
-      out.push({ id, type, text, marks, attachments });
+      const question: ExamQuestion = {
+        id,
+        type,
+        text,
+        marks,
+        attachments,
+      };
+      const criteria = typeof q?.criteria_text === 'string' ? q.criteria_text.trim() : '';
+      if (criteria) {
+        if (criteria.length > MAX_CRITERIA_TEXT) {
+          return { error: `Question ${n} criteria are too long.` };
+        }
+        question.criteria_text = criteria;
+        // The client-supplied structured preview is never trusted. api/task
+        // rebuilds it from either this revalidated candidate or the manual
+        // parser before the question reaches storage.
+        if (
+          q?.criteria_generation
+          && typeof q.criteria_generation === 'object'
+          && !Array.isArray(q.criteria_generation)
+        ) {
+          question.criteria_generation = q.criteria_generation;
+        }
+        if (
+          q?.criteria_generation_meta
+          && typeof q.criteria_generation_meta === 'object'
+          && !Array.isArray(q.criteria_generation_meta)
+        ) {
+          question.criteria_generation_meta = q.criteria_generation_meta;
+        }
+      }
+      if (hasOutcomeMapping) question.outcome_ids = outcomeIds;
+      out.push(question);
     }
 
     totalMarks += marks;
@@ -187,11 +247,11 @@ function shuffleSeeded<T>(arr: T[], seed: number): T[] {
 
 /**
  * Return a copy of `task` safe to send to a student: MC options scrambled per
- * student, and `correct_option_id` stripped unless `revealAnswerKey` is set
- * (true only once the student's submission has been graded). Non-exam tasks and
- * non-MC questions pass through unchanged.
+ * student, `correct_option_id` stripped unless `revealAnswerKey` is set, and
+ * marked-task per-question criteria stripped before grading. Generated
+ * provenance remains teacher-only even after grading.
  */
-export function studentTaskView<T extends { questions?: any }>(
+export function studentTaskView<T extends { questions?: any; task_mode?: string | null }>(
   task: T,
   studentId: string,
   opts?: { revealAnswerKey?: boolean; hideCriteria?: boolean },
@@ -199,10 +259,19 @@ export function studentTaskView<T extends { questions?: any }>(
   if (!task || !Array.isArray(task.questions)) return task;
   const revealKey = !!(opts && opts.revealAnswerKey);
   const hideCriteria = !!(opts && opts.hideCriteria);
+  const hidePreGradingExamCriteria = task.task_mode === 'marked_task' && !revealKey;
   const questions = task.questions.map((q: any) => {
     if (!q) return q;
     const out: any = { ...q };
-    if (hideCriteria) delete out.criteria_text;
+    // Authoring provenance is teacher-only; the renderer needs only the
+    // validated structure. In hidden-rubric mode both text and structure stay
+    // unavailable until grading.
+    delete out.criteria_generation;
+    delete out.criteria_generation_meta;
+    if (hideCriteria || hidePreGradingExamCriteria) {
+      delete out.criteria_text;
+      delete out.criteria_structured;
+    }
     if (q.type !== 'multiple_choice' || !Array.isArray(q.options)) return out;
     // Feedback-task MC options may carry teacher-authored post-attempt
     // explanations. Strip them at the same chokepoint as the answer key so a

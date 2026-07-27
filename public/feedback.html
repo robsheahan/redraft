@@ -587,6 +587,16 @@
     .exam-graded-answer .empty-answer { color: #9ca3af; font-style: italic; }
     .exam-graded-anns { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
     .exam-graded-ann { font-size: 13px; color: #374151; line-height: 1.5; background: #f9fafb; border-radius: 6px; padding: 7px 10px; }
+    .exam-graded-criteria { margin-top: 12px; padding: 12px 14px; border: 1px solid #f6d9bb; border-radius: 8px; background: #fffaf3; }
+    .exam-graded-criteria-title { font-size: 12px; font-weight: 800; color: #92400e; text-transform: uppercase; letter-spacing: 0.3px; margin-bottom: 7px; }
+    .exam-graded-criteria-text { white-space: pre-wrap; font-size: 12.5px; line-height: 1.5; color: #4b5563; background: #fff; border: 1px solid #ece4d6; border-radius: 6px; padding: 9px 10px; margin-bottom: 8px; }
+    .exam-graded-criterion { padding: 8px 0; border-bottom: 1px solid #f1e4d3; }
+    .exam-graded-criterion:last-child { border-bottom: none; }
+    .exam-graded-criterion-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: #111827; }
+    .exam-graded-criterion-id { color: #b45309; font-size: 11px; font-weight: 800; margin-right: 6px; }
+    .exam-graded-criterion-mark { flex: 0 0 auto; font-weight: 800; color: #92400e; }
+    .exam-graded-criterion-details { margin: 5px 0 0 18px; color: #6b7280; font-size: 12px; line-height: 1.45; }
+    .exam-graded-criterion-note { margin-top: 5px; color: #374151; font-size: 12.5px; line-height: 1.45; }
     .ega-cat { font-size: 10.5px; font-weight: 700; letter-spacing: 0.3px; padding: 1px 6px; border-radius: 4px; margin-right: 6px; background: #e5e7eb; color: #374151; }
     .ega-cat--praise { background: #d1fae5; color: #065f46; }
     .ega-cat--improve { background: #fef3c7; color: #92400e; }
@@ -804,6 +814,12 @@
     function renderWithDrafts(draftsArr, autosaveData, fb, meta, draftText) {
       var locked = draftsArr.some(function(d) { return d && (d.graded_at || d.submitted_for_marking); });
       var latestSub = draftsArr.length ? draftsArr[draftsArr.length - 1] : null;
+      if (!locked && autosaveData && autosaveData.task_changed_since_save) {
+        alert(
+          'Your teacher updated this task after this working draft was saved. ' +
+          'Your work has been preserved, but review the current question, outcomes and criteria before continuing.'
+        );
+      }
       if (!locked && autosaveData && typeof autosaveData.draft_text === 'string' && autosaveData.draft_text.trim()) {
         if (!latestSub || autosaveData.draft_text !== (latestSub.draft_text || '')) {
           pendingAutosave = autosaveData.draft_text;
@@ -862,6 +878,9 @@
         task_id: taskId,
         draftVersion: picked.draft_version || drafts[drafts.length - 1].draft_version,
         maxDrafts: 3,
+        taskContext: picked.task_context
+          ? { taskVersion: picked.task_context.task_version }
+          : null,
       };
       currentMeta = meta;
       currentTask = taskObj ? Object.assign({}, taskObj, { class: taskDataResp.class || null }) : { task_id: taskId };
@@ -894,6 +913,28 @@
       }
       html += '</div></div>';
       return html;
+    }
+
+    function taskContextVersionHtml(draft, meta, finalSubmission) {
+      var taskId = (currentTask && currentTask.task_id) || (meta && meta.task_id);
+      if (!taskId) return '';
+      var rowHasContext = !!draft &&
+        Object.prototype.hasOwnProperty.call(draft, 'task_context');
+      var captured = rowHasContext
+        ? Number(draft && draft.task_context && draft.task_context.task_version)
+        : Number(meta && meta.taskContext && meta.taskContext.taskVersion);
+      if (Number.isInteger(captured) && captured > 0) {
+        return '<div class="task-meta">' +
+          (finalSubmission ? 'Submission captured' : 'Feedback generated') +
+          ' using task version ' + e(String(captured)) + '.</div>';
+      }
+      if (
+        rowHasContext ||
+        (meta && Object.prototype.hasOwnProperty.call(meta, 'taskContext'))
+      ) {
+        return '<div class="task-meta">Legacy feedback — task context was not recorded.</div>';
+      }
+      return '';
     }
 
     // A final multi-question take-home row deliberately has feedback:null, so
@@ -1023,6 +1064,7 @@
         html += '<details class="task-collapse"><summary>Task instructions</summary>'
               + '<div class="task-collapse-body">' + descHtml + '</div></details>';
       }
+      html += taskContextVersionHtml(currentDraft, meta, isFinalSubmission);
       html += '<div id="myAttachments"></div>';
       html += '</div>';
 
@@ -1488,6 +1530,7 @@
         bits.push('Draft ' + (currentVersion || 1) + ' of ' + MAX_DRAFTS);
       }
       html += '<div class="task-meta">' + bits.join(' · ') + '</div></div>';
+      html += taskContextVersionHtml(currentDraft, meta, mqIsFinalSubmission);
 
       html += renderDraftNav(draftList, currentVersion);
 
@@ -1859,8 +1902,56 @@
       return html;
     }
 
+    function renderCapturedExamCriterionBreakdown(grade, questionId) {
+      // This normalized object was validated and copied from the immutable
+      // submission.task_context at grading time. Do not fall back to the live
+      // task question here: it may have been edited after the student submitted.
+      const payload = grade && grade.criterion_marks;
+      if (
+        !payload ||
+        payload.schema_version !== 1 ||
+        payload.kind !== 'exam_question_criteria' ||
+        !Array.isArray(payload.questions)
+      ) return '';
+      const question = payload.questions.find(item =>
+        item && item.question_id === questionId && Array.isArray(item.criteria)
+      );
+      if (!question || typeof question.criteria_text !== 'string' || !question.criteria_text.trim()) {
+        return '';
+      }
+
+      let html = '<div class="exam-graded-criteria">';
+      html += '<div class="exam-graded-criteria-title">Marking criteria and breakdown</div>';
+      html += '<div class="exam-graded-criteria-text">' + e(question.criteria_text) + '</div>';
+      question.criteria.forEach(criterion => {
+        if (
+          !criterion ||
+          typeof criterion.criterion_id !== 'string' ||
+          typeof criterion.mark !== 'number' ||
+          typeof criterion.max !== 'number'
+        ) return;
+        html += '<div class="exam-graded-criterion">';
+        html += '<div class="exam-graded-criterion-head"><span><span class="exam-graded-criterion-id">' +
+          e(criterion.criterion_id) + '</span>' + e(criterion.name || 'Criterion') + '</span>';
+        html += '<span class="exam-graded-criterion-mark">' + e(String(criterion.mark)) +
+          ' / ' + e(String(criterion.max)) + '</span></div>';
+        if (Array.isArray(criterion.details) && criterion.details.length) {
+          html += '<ul class="exam-graded-criterion-details">' + criterion.details.map(detail =>
+            '<li>' + e(detail) + '</li>'
+          ).join('') + '</ul>';
+        }
+        if (typeof criterion.note === 'string' && criterion.note.trim()) {
+          html += '<div class="exam-graded-criterion-note"><strong>Teacher note:</strong> ' +
+            e(criterion.note) + '</div>';
+        }
+        html += '</div>';
+      });
+      html += '</div>';
+      return html;
+    }
+
     // Multi-question exam — student's graded view: per-question mark, answer,
-    // annotations, and (post-grading) the MC correct answer.
+    // captured criterion breakdown, annotations, and the MC correct answer.
     function renderExamTeacherMarkHtml(grade, task, anns) {
       const answers = Array.isArray(grade.answers)
         ? grade.answers.filter(answer => answer && typeof answer === 'object')
@@ -1871,7 +1962,12 @@
         return m && m.mark != null ? m.mark : null;
       };
       const total = grade.total_mark != null ? grade.total_mark : '—';
-      const max = task.total_marks || '—';
+      const capturedMaximum = answers.length && answers.every(answer =>
+        typeof answer.marks === 'number' && Number.isFinite(answer.marks)
+      )
+        ? answers.reduce((sum, answer) => sum + answer.marks, 0)
+        : null;
+      const max = capturedMaximum != null ? capturedMaximum : (task.total_marks || '—');
 
       let html = '<div class="teacher-mark-hero">';
       html += '<div class="label">Marked by your teacher</div>';
@@ -1901,6 +1997,7 @@
         } else {
           const qAnns = (anns || []).filter(an => an.question_id === a.question_id);
           html += renderExamAnswerAnnotated(a.text || '', qAnns);
+          html += renderCapturedExamCriterionBreakdown(grade, a.question_id);
         }
         html += '</div>';
       });

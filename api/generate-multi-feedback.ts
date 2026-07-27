@@ -28,6 +28,18 @@ import { readSkillProfile, recordSkillSignals } from '../lib/skill-profile.js';
 import { getDisciplineForCourse } from '../data/nesa-courses.js';
 import { currentYearLevelFromGraduationYear } from '../data/nesa-reference.js';
 import { postCompletionIfLinked } from '../lib/lti/ags.js';
+import { buildFeedbackOutcomeContext } from '../lib/feedback-outcome-context.js';
+import { compileFeedbackGuidance } from '../lib/feedback-guidance.js';
+import {
+  buildFeedbackTraceEnvelope,
+  buildUnobservedTeacherTrace,
+} from '../lib/feedback-trace.js';
+import {
+  buildTaskContextSnapshot,
+  taskContextPublicMeta,
+} from '../lib/task-context.js';
+import { generateInsightsSignals } from '../lib/insights-signals-feedback.js';
+import { resolveGuidanceIndependentSkillAssessment } from '../lib/guidance-independent-skills.js';
 
 const MAX_DRAFTS = 3;
 const MAX_TOTAL_CHARS = 50000; // summed across all answers — bounds cost
@@ -226,7 +238,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
   // cap and spend Anthropic calls blind.
   const { data: priorSubs, error: priorErr } = await supabase
     .from('submissions')
-    .select('draft_version, answers, feedback')
+    .select('draft_version, answers, feedback, task_context')
     .eq('student_id', user.id)
     .eq('task_id', task_id)
     .order('draft_version', { ascending: true });
@@ -288,7 +300,19 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
   const discipline = course ? getDisciplineForCourse(course) : null;
   const gradYear = (user.user_metadata as any)?.graduation_year;
   const yearLevel = typeof gradYear === 'number' ? currentYearLevelFromGraduationYear(gradYear) : null;
-  const outcomes = (task.outcomes || []).map((o: any) => (typeof o === 'string' ? o : o.code || ''));
+  const taskContext = buildTaskContextSnapshot(task as any);
+  const outcomeContext = buildFeedbackOutcomeContext(task.outcomes);
+  const outcomeContextForQuestion = (question: FeedbackQuestion) => {
+    const ids = Array.isArray(question.outcome_ids)
+      ? new Set(question.outcome_ids)
+      : null;
+    return buildFeedbackOutcomeContext(
+      ids
+        ? outcomeContext.outcomes.filter((outcome) => ids.has(outcome.id))
+        : outcomeContext.outcomes,
+    );
+  };
+  const feedbackGuidance = task.feedback_guidance ?? task.notes ?? null;
   const holisticSystem = buildSystemPrompt(course || undefined, discipline || undefined, yearLevel || undefined);
   const readiness = await readSkillProfile(supabase, user.id, discipline || 'General');
 
@@ -311,9 +335,16 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
       // holistic fields. The teacher still sees the original criteria when
       // marking after submission.
       const feedbackQuestion = task.hide_criteria_from_students
-        ? { ...q, criteria_text: undefined }
+        ? { ...q, criteria_text: undefined, criteria_structured: undefined }
         : q;
-      const priorQuestionDrafts = (priorSubs || []).map((sub: any) => {
+      const questionOutcomeContext = outcomeContextForQuestion(q);
+      const priorQuestionDrafts = (priorSubs || [])
+        .filter((sub: any) => {
+          const captured = sub.task_context;
+          if (captured?.context_hash) return captured.context_hash === taskContext.context_hash;
+          return taskContext.task_version === 1;
+        })
+        .map((sub: any) => {
         const priorAnswer = Array.isArray(sub.answers)
           ? sub.answers.find((answer: any) => answer?.question_id === q.id)
           : null;
@@ -333,13 +364,15 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
         course,
         discipline,
         yearLevel,
-        outcomes,
+        outcomes: questionOutcomeContext.lines,
+        outcomeIds: questionOutcomeContext.traceIds,
         sharedInstructions: task.instructions || null,
         unavailableAttachmentCount:
           (Array.isArray(task.teacher_attachments) ? task.teacher_attachments.length : 0)
           + (Array.isArray(q.attachments) ? q.attachments.length : 0)
           + (Array.isArray(student_attachments) ? student_attachments.length : 0),
-        teacherNotes: task.notes || null,
+        teacherNotes: null,
+        feedbackGuidance,
         taskType: task.task_type || null,
         priorDrafts: priorQuestionDrafts,
         draftVersion,
@@ -370,8 +403,55 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
     }
 
     // Per-question student-facing feedback (skill_assessment stripped — system-only).
-    const questionFeedback = results.map(({ skill_assessment, ...shown }) => shown);
-    const aggregated = aggregateSkillAssessments(results.map((r) => r.skill_assessment || []));
+    const questionFeedback = results.map((result) => {
+      const { skill_assessment, _teacher_trace, ...shown } = result as any;
+      return shown;
+    });
+    const coupledSkillAssessment = aggregateSkillAssessments(
+      results.map((r) => r.skill_assessment || []),
+    );
+    const questionTraces = results.map((result, index) => {
+      const question = questions[index];
+      const questionOutcomeContext = outcomeContextForQuestion(question);
+      const answer = submitted.get(question.id)?.text || '';
+      const compiled = compileFeedbackGuidance(feedbackGuidance, {
+        target: { questionId: question.id },
+        sources: {
+          taskSource: [
+            task.instructions || '',
+            question.text,
+          ].filter(Boolean).join('\n'),
+          // Use exactly the same visible criteria context that generation saw.
+          // Hidden exam-style criteria cannot retroactively make a guidance
+          // priority look supported in the stored trace.
+          criteriaSource: task.hide_criteria_from_students
+            ? null
+            : question.criteria_text || null,
+          draft: answer,
+        },
+      });
+      const traceResult = (result as any)._teacher_trace
+        || buildUnobservedTeacherTrace({
+          guidanceReferences: compiled.traceItems,
+          ignoredGuidanceIds: compiled.ignoredAuthorityDirectiveIds,
+          outcomeIds: questionOutcomeContext.traceIds,
+        });
+      return {
+        question_id: question.id,
+        trace: buildFeedbackTraceEnvelope({
+          trace: traceResult,
+          guidanceHash: compiled.hash,
+          guidanceReferences: compiled.traceItems,
+          outcomeReferences: questionOutcomeContext.references,
+        }),
+      };
+    });
+    const feedbackTrace = {
+      schema_version: 1,
+      kind: 'multi_question',
+      task_version: taskContext.task_version,
+      questions: questionTraces,
+    };
 
     const feedback = { kind: 'multi_question', questions: questionFeedback };
 
@@ -401,6 +481,35 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
       };
     });
     const draftText = serializeExamAnswers(answerRows as any);
+    const skillAssessment = await resolveGuidanceIndependentSkillAssessment({
+      guidance: feedbackGuidance,
+      coupledAssessment: coupledSkillAssessment,
+      generateIndependent: async () => {
+        const cleanSignals = await generateInsightsSignals({
+          course,
+          question: questions.map((question, index) => {
+            const visibleCriteria = task.hide_criteria_from_students
+              ? ''
+              : String(question.criteria_text || '').trim();
+            return [
+              `Question ${index + 1}: ${question.text}`,
+              visibleCriteria ? `Visible criteria:\n${visibleCriteria}` : '',
+            ].filter(Boolean).join('\n');
+          }).join('\n\n'),
+          draft: draftText,
+          family: 'writing',
+          outcomes: outcomeContext.text,
+        });
+        return cleanSignals.skill_assessment;
+      },
+      onIndependentError: (error) => {
+        captureError(error, {
+          stage: 'skill-assessment-independent-multi',
+          task_id,
+          user_id: user.id,
+        });
+      },
+    });
 
     const successPayload = {
       feedback,
@@ -411,6 +520,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
         task_id,
         draftVersion,
         maxDrafts: MAX_DRAFTS,
+        taskContext: taskContextPublicMeta(taskContext),
       },
     };
 
@@ -422,7 +532,9 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
       draft_text: draftText,
       answers: answerRows,
       feedback,
-      skill_assessment: aggregated.length > 0 ? aggregated : null,
+      task_context: taskContext,
+      feedback_trace: feedbackTrace,
+      skill_assessment: skillAssessment,
       draft_version: draftVersion,
       keystroke_count: typeof keystroke_count === 'number' ? keystroke_count : null,
       paste_attempts_blocked: typeof paste_attempts_blocked === 'number' ? paste_attempts_blocked : null,
@@ -438,7 +550,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
       console.warn('[generate-multi-feedback] duplicate draft insert ignored (idempotent)', { task_id, user_id: user.id, draftVersion });
       const { data: persistedWinner, error: winnerErr } = await supabase
         .from('submissions')
-        .select('feedback, answers, draft_version, submitted_for_marking')
+        .select('feedback, answers, draft_version, submitted_for_marking, task_context')
         .eq('student_id', user.id)
         .eq('task_id', task_id)
         .eq('draft_version', draftVersion)
@@ -468,6 +580,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
         meta: {
           ...successPayload.meta,
           draftVersion: Number(persistedWinner.draft_version) || draftVersion,
+          taskContext: taskContextPublicMeta(persistedWinner.task_context),
         },
       });
     }
@@ -480,14 +593,14 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
     // before responding (Vercel freezes the instance once the response is sent).
     const bgWrites: PromiseLike<unknown>[] = [];
 
-    if (aggregated.length > 0) {
+    if (Array.isArray(skillAssessment) && skillAssessment.length > 0) {
       bgWrites.push(
         recordSkillSignals({
           supabase,
           studentId: user.id,
           discipline: discipline || 'General',
           family: 'writing',
-          assessment: aggregated,
+          assessment: skillAssessment,
           submissionId: insertedSub?.id,
           taskId: task_id || null,
         }).catch((err) => captureError(err, { stage: 'skill-rollup-multi', user_id: user.id, task_id }))

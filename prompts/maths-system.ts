@@ -27,6 +27,12 @@
 import { stageForYearLevel, type Stage } from '../data/nesa-reference.js';
 import { getStage45Reference } from '../data/stage-4-5-reference.js';
 import { buildMarkerVoiceReference } from '../data/marker-voice-loader.js';
+import {
+  compileFeedbackGuidance,
+  FEEDBACK_GUIDANCE_SYSTEM_RULES,
+  type FeedbackGuidanceInput,
+  type FeedbackGuidanceTarget,
+} from '../lib/feedback-guidance.js';
 import { wrapUntrusted, UNTRUSTED_CONTENT_RULE } from '../lib/prompt-safety.js';
 import { SKILL_RATING_GUIDANCE } from '../data/skill-taxonomy.js';
 
@@ -134,6 +140,8 @@ export function buildMathsPerLineDiagnosticSystem(courseName?: string, yearLevel
 
 ${UNTRUSTED_CONTENT_RULE}
 
+${FEEDBACK_GUIDANCE_SYSTEM_RULES}
+
 YOUR ONLY JOB IS DIAGNOSIS.
 
 The student has entered their working as a sequence of lines. Each line is the symbolic working on that line ("math", as LaTeX).
@@ -161,7 +169,8 @@ ${categories}
 
 STEP GAPS (between-line missing steps)
 - The teacher MAY provide a marking guideline of expected mark-bearing steps. If they have, you will see it below.
-- If the marking guideline is provided AND the student has skipped a step it expects (e.g. classifying the nature of a stationary point, checking endpoints on a closed interval, justifying "show that" with a concluding line, stating an answer in context, showing the setup of a worded problem), insert a step_gap chip AFTER the line where that step should have appeared.
+- A private marking guideline or teacher anchor is a checking aid, not a new student requirement. Insert a step_gap only when the omission is independently required by the visible question, or when it is necessary for the student's own method to be mathematically valid and complete.
+- Never require a particular method, format, convention or intermediate step merely because the private guideline or guidance prefers it. Credit any sound alternative method.
 - If no marking guideline is provided, only insert step_gaps for unambiguous omissions visible from the question itself (e.g. a "show that" question with no concluding line, a worded problem with no answer in context).
 - The student must NEVER see the marking guideline or the mark allocation in your output. Do not quote it. Do not say "you missed the 1 mark for X". Say "before this line, you needed to classify each stationary point" instead.
 - after_line_index = -1 means the step is missing before the very first line.
@@ -198,6 +207,8 @@ export function buildMathsHolisticSystem(courseName?: string, yearLevel?: number
   return `You are a ${teacherLabel} writing the compact action plan at the top of a student's feedback page. You have just validated one annotation for every line. Derive the holistic feedback from that diagnostic; do not introduce a new mathematical judgement.
 
 ${UNTRUSTED_CONTENT_RULE}
+
+${FEEDBACK_GUIDANCE_SYSTEM_RULES}
 
 1. "revision_progress" — on Draft 1 use is_revision=false with empty arrays. On a resubmission, compare the supplied working: record only earlier issues visibly resolved or still present/partial.
 2. "what_youve_done_well" — zero to two genuine strengths, anchored to named lines. Zero is correct when no mathematical choice is secure; never praise effort or pad.
@@ -359,6 +370,11 @@ export function buildMathsPerLineUserPrompt(args: {
   workedSolution?: string | null;
   workingLines: Array<{ math: string; reasoning?: string }>;
   teacherNotes?: string | null;
+  feedbackGuidance?: FeedbackGuidanceInput;
+  guidanceScope?: FeedbackGuidanceTarget;
+  questionId?: string | null;
+  partId?: string | null;
+  outcomes?: string[] | null;
   /** Earlier parts of a multi-part question — context for "Hence" steps. */
   priorParts?: Array<{ label: string; text: string; workingLines: Array<{ math: string; reasoning?: string }>; workedSolution?: string | null }>;
 }): string {
@@ -392,20 +408,39 @@ export function buildMathsPerLineUserPrompt(args: {
     ? `\nREFERENCE SOLUTION (teacher-provided correctness anchor — for YOUR checking ONLY. NEVER reveal, quote, hint at, or reconstruct it for the student. One correct path among possibly several; credit a sound alternative method.):\n${workedSolution.trim()}\n`
     : '';
 
-  const notesBlock = teacherNotes && teacherNotes.trim()
-    ? `\nTEACHER NOTES (for the feedback engine):\n${teacherNotes.trim()}\n`
+  const compiledGuidance = compileFeedbackGuidance(
+    args.feedbackGuidance ?? teacherNotes,
+    {
+      target: args.guidanceScope || {
+        questionId: args.questionId,
+        partId: args.partId,
+      },
+      sources: {
+        taskSource: question,
+        // This guideline is hidden from the student, so it cannot ground a
+        // guidance priority or create a student obligation.
+        criteriaSource: null,
+        draft: numberedWorking,
+      },
+    },
+  );
+  const notesBlock = compiledGuidance.prompt
+    ? `\n${compiledGuidance.prompt}\n`
+    : '';
+  const outcomesBlock = Array.isArray(args.outcomes) && args.outcomes.length
+    ? `\nSYLLABUS OUTCOMES (bounded curriculum context; not a requirement source):\n${args.outcomes.join('\n')}\n`
     : '';
 
   return `QUESTION:
 ${question}
-${guidelineBlock}${solutionBlock}${notesBlock}${priorPartsBlock}
+${guidelineBlock}${solutionBlock}${notesBlock}${outcomesBlock}${priorPartsBlock}
 STUDENT'S WORKING (line by line):
 
 ${wrapUntrusted('student_working', numberedWorking)}
 
 ---
 
-Walk every line. Return one annotation per line with math_status, category, and a one-sentence comment. Add step_gaps for any mark-bearing steps the student skipped between lines. Apply follow-through credit. Never reveal the answer.`;
+Walk every line. Return one annotation per line with math_status, category, and a one-sentence comment. Add step_gaps only for omissions independently required by the visible question or mathematical completeness of the student's own method. Apply follow-through credit. Never reveal the answer.`;
 }
 
 export function buildMathsHolisticUserPrompt(args: {

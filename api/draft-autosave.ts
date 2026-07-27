@@ -15,13 +15,24 @@ async function getAutosave(req: VercelRequest, res: VercelResponse, userId: stri
   if (!taskId) return res.status(400).json({ error: 'task_id is required.' });
 
   const supabase = getSupabase();
-  const { data, error } = await supabase
-    .from('draft_autosaves')
-    .select('draft_text, answers, telemetry, updated_at')
-    .eq('student_id', userId)
-    .eq('task_id', taskId)
-    .maybeSingle();
-  if (error) return res.status(500).json({ error: error.message });
+  const [autosaveResult, taskResult] = await Promise.all([
+    supabase
+      .from('draft_autosaves')
+      .select('draft_text, answers, telemetry, updated_at, task_version')
+      .eq('student_id', userId)
+      .eq('task_id', taskId)
+      .maybeSingle(),
+    supabase
+      .from('tasks')
+      .select('task_version')
+      .eq('id', taskId)
+      .maybeSingle(),
+  ]);
+  if (autosaveResult.error) return res.status(500).json({ error: autosaveResult.error.message });
+  if (taskResult.error) return res.status(500).json({ error: taskResult.error.message });
+  const data = autosaveResult.data;
+  const savedTaskVersion = Number(data?.task_version) || 1;
+  const currentTaskVersion = Number(taskResult.data?.task_version) || 1;
 
   return res.status(200).json({
     draft_text: data?.draft_text || '',
@@ -30,6 +41,9 @@ async function getAutosave(req: VercelRequest, res: VercelResponse, userId: stri
     answers: data?.answers ?? null,
     telemetry: data?.telemetry || {},
     updated_at: data?.updated_at || null,
+    task_version: savedTaskVersion,
+    current_task_version: currentTaskVersion,
+    task_changed_since_save: !!data && savedTaskVersion !== currentTaskVersion,
   });
 }
 
@@ -56,11 +70,11 @@ async function putAutosave(req: VercelRequest, res: VercelResponse, userId: stri
 
   const supabase = getSupabase();
 
-  // An autosave row is the "a student has started" signal that permanently locks
-  // the teacher's ability to edit the question/criteria (api/task.ts), so it
-  // must only ever exist for a real, published task the caller can actually see.
+  // An autosave row is the "a student has started" signal that makes a later
+  // teacher edit require explicit confirmation (api/task.ts), so it must only
+  // ever exist for a real, published task the caller can actually see.
   const { data: task, error: taskErr } = await supabase
-    .from('tasks').select('id, class_id, published_at').eq('id', task_id).maybeSingle();
+    .from('tasks').select('id, class_id, published_at, task_version').eq('id', task_id).maybeSingle();
   if (taskErr) return res.status(500).json({ error: taskErr.message });
   if (!task) return res.status(404).json({ error: 'Task not found.' });
   // Draft (unpublished) tasks are invisible to students — mirror api/task.ts GET.
@@ -93,6 +107,7 @@ async function putAutosave(req: VercelRequest, res: VercelResponse, userId: stri
     // sent alongside so any legacy reader still sees the work.
     answers: answers && typeof answers === 'object' ? answers : null,
     telemetry: telemetry && typeof telemetry === 'object' ? telemetry : {},
+    task_version: Number(task.task_version) || 1,
     updated_at: new Date().toISOString(),
   }, { onConflict: 'student_id,task_id' });
   if (error) return res.status(500).json({ error: error.message });

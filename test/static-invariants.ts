@@ -180,6 +180,16 @@ assert.match(
   /if \(!course\)[\s\S]{0,500}NESA_COURSES[\s\S]{0,500}Choose a course from the course list/,
   'the own-task UI must require a canonical course selection',
 );
+assert.equal(
+  /ownResponseFormat|Expected response format/.test(studentPage),
+  false,
+  'the own-task UI must not require teachers or students to classify a response format',
+);
+assert.equal(
+  /OWN_TASK_RESPONSE_FORMATS|Choose a valid response format/.test(writtenFeedbackApi),
+  false,
+  'own-task feedback must infer cautiously from the task instead of requiring a format dropdown',
+);
 assert.match(
   mathsFeedbackApi,
   /const \{ data: task \}[\s\S]{0,500}mathsFeedbackTaskRouteError\(task\)[\s\S]{0,160}status\(400\)/,
@@ -370,5 +380,156 @@ for (const path of [
     `${path} must not read a role from user-controlled user_metadata`,
   );
 }
+
+// A submission's captured subject is an immutable routing boundary. Looking at
+// the live task first can send historical maths work to the essay marker (or
+// vice versa) after a teacher edits the task.
+const essayMarkingPage = read('public/mark-submission.html');
+const mathsMarkingPage = read('public/mark-submission-maths.html');
+for (const [path, source] of [
+  ['public/mark-submission.html', essayMarkingPage],
+  ['public/mark-submission-maths.html', mathsMarkingPage],
+] as const) {
+  const submissionLookup = source.indexOf('const row = (tsData.submissions || []).find');
+  const subjectResolution = source.indexOf('const submissionSubjectType = captured');
+  assert.ok(
+    submissionLookup >= 0 && subjectResolution > submissionLookup,
+    `${path} must load the submission before choosing a marking surface`,
+  );
+  assert.match(
+    source,
+    /const submissionSubjectType = captured\s*\?\s*captured\.subject_type\s*:\s*\(task\.subject_type === 'maths' \? 'maths' : 'essay'\)/,
+    `${path} must prefer task_context.subject_type and use the live task only for legacy rows`,
+  );
+  assert.match(
+    source,
+    /task\.context_is_legacy = !hasRecordedContext/,
+    `${path} must explicitly distinguish context-less legacy submissions`,
+  );
+  assert.match(
+    source,
+    /Legacy — context not recorded\./,
+    `${path} must label legacy marking context instead of presenting task version 1`,
+  );
+  assert.equal(
+    /Number\(captured\.task_version\) \|\| 1/.test(source),
+    false,
+    `${path} must not invent captured task version 1 when the version is absent`,
+  );
+}
+assert.match(
+  essayMarkingPage,
+  /window\.location\.replace\('mark-submission-maths\.html' \+ window\.location\.search \+ window\.location\.hash\)/,
+  'essay marking must redirect captured maths submissions without discarding URL state',
+);
+assert.match(
+  mathsMarkingPage,
+  /window\.location\.replace\('mark-submission\.html' \+ window\.location\.search \+ window\.location\.hash\)/,
+  'maths marking must redirect captured essay submissions without discarding URL state',
+);
+
+const teacherFeedbackPage = read('public/teacher-feedback.html');
+assert.match(
+  teacherFeedbackPage,
+  /if\(d\.task_context==null\)return'Legacy — context not recorded'/,
+  'teacher history must identify submissions that predate task-context capture',
+);
+assert.equal(
+  /Number\(d\.task_context\?\.task_version\)\|\|1/.test(teacherFeedbackPage),
+  false,
+  'teacher history must not present a missing task context as version 1',
+);
+assert.match(
+  teacherFeedbackPage,
+  /Student evidence:[\s\S]{0,120}hit\.evidence_quote/,
+  'the teacher-only outcome map must show the exact student evidence captured in the validated trace',
+);
+
+const feedbackGuidanceBrowser = read('public/js/feedback-guidance.js');
+assert.match(
+  feedbackGuidanceBrowser,
+  /detectHiddenRequirement[\s\S]{0,1800}countConstraints[\s\S]{0,1800}evidence[\s\S]{0,1800}method_or_format/,
+  'feedback guidance must detect likely hidden counts, evidence obligations, and prescribed methods or formats',
+);
+assert.match(
+  feedbackGuidanceBrowser,
+  /onPromoteRequirement[\s\S]{0,1800}promoteRequirement[\s\S]{0,1800}'instructions'[\s\S]{0,1000}'criteria'/,
+  'each semantic warning must offer only the promotion targets exposed by its authoring context',
+);
+for (const [path, contextHook, promotionHook] of [
+  ['public/new-task.html', 'newTaskGuidanceVisibleContext', 'promoteNewTaskGuidanceRequirement'],
+  ['public/task-detail.html', 'editGuidanceVisibleContext', 'promoteEditGuidanceRequirement'],
+] as const) {
+  const source = read(path);
+  assert.match(
+    source,
+    new RegExp(`getVisibleContext:\\s*${contextHook}`),
+    `${path} must provide scope-aware visible guidance context`,
+  );
+  assert.match(
+    source,
+    new RegExp(`onPromoteRequirement:\\s*${promotionHook}`),
+    `${path} must wire actionable hidden-requirement promotion`,
+  );
+  assert.match(
+    source,
+    /field\.value = existing \+ separator \+ requirement/,
+    `${path} must append promoted requirements without overwriting existing text`,
+  );
+}
+
+const authoringPreflightBrowser = read('public/js/authoring-preflight.js');
+const newTaskAuthoringPage = read('public/new-task.html');
+const taskDetailAuthoringPage = read('public/task-detail.html');
+assert.match(
+  authoringPreflightBrowser,
+  /function evaluate\(options\)[\s\S]+function messageFor\(result, actionLabel\)[\s\S]+function renderSummary\(mount, result\)/,
+  'the shared publication preflight must expose deterministic evaluation, confirmation copy, and a compact summary renderer',
+);
+assert.match(
+  newTaskAuthoringPage,
+  /if \(publish && !runNewTaskPublicationPreflight\(taskPayload\)\)[\s\S]{0,500}JSON\.stringify\(taskPayload\)/,
+  'new-task publishing must preflight the exact payload before sending it',
+);
+assert.match(
+  taskDetailAuthoringPage,
+  /currentTask\.published_at[\s\S]{0,500}runTaskPublicationPreflight\([\s\S]{0,500}\{ \.\.\.currentTask, \.\.\.updated \}/,
+  'saving edits to a published task must preflight the proposed task',
+);
+assert.match(
+  taskDetailAuthoringPage,
+  /renderSamplePreviewPanel\(task\)[\s\S]+authFetch\('\/api\/preview-feedback'/,
+  'written feedback task detail must expose the teacher sample-preview flow',
+);
+assert.match(
+  taskDetailAuthoringPage,
+  /data\.preview !== true \|\| data\.persisted !== false/,
+  'the sample-preview UI must verify the server no-persistence contract',
+);
+assert.doesNotMatch(
+  newTaskAuthoringPage,
+  /Replace (?:this question’s existing criteria|it with a generated one)\?/,
+  'new-task generators must stage review candidates instead of confirm-and-replace',
+);
+assert.match(
+  newTaskAuthoringPage,
+  /exam-written-criteria[\s\S]+q\.criteria_text = criteria[\s\S]+q\.criteria_structured = row\._criteriaStructured/,
+  'written in-class question criteria must survive the new-task payload with unchanged generated metadata',
+);
+assert.match(
+  newTaskAuthoringPage,
+  /Generate guideline for this part[\s\S]+\/api\/generate-marking-guideline[\s\S]+Review generated marking guideline/,
+  'multi-part maths must support review-before-apply guideline generation',
+);
+assert.match(
+  newTaskAuthoringPage,
+  /Apply this mapping to all/,
+  'new-task per-section mappings must offer an explicit bulk apply action',
+);
+assert.match(
+  taskDetailAuthoringPage,
+  /currentTask\.task_mode === 'feedback_task' \|\| currentTask\.task_mode === 'marked_task'/,
+  'written criteria editing must remain available for marked tasks as well as feedback tasks',
+);
 
 console.log('Static invariants passed.');

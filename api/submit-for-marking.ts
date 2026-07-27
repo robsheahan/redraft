@@ -17,6 +17,8 @@ import {
   type MathsPartWorking,
   type MathsWorkingLine,
 } from '../lib/maths-submission.js';
+import { buildTaskContextSnapshot } from '../lib/task-context.js';
+import { buildOutcomePromptContext } from '../lib/task-outcomes.js';
 
 const MAX_DRAFT_CHARS = 50_000;
 
@@ -118,7 +120,7 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
 
   // Read task context for the submission row
   const { data: task } = await supabase
-    .from('tasks').select('id, question, questions, parts, course, class_id, task_mode, subject_type, published_at, lesson_builder').eq('id', task_id as string).maybeSingle();
+    .from('tasks').select('*').eq('id', task_id as string).maybeSingle();
   if (!task) return res.status(404).json({ error: 'Task not found.' });
   if (!task.published_at) {
     return res.status(400).json({ error: 'This task is a draft and not yet open for submissions.' });
@@ -172,9 +174,14 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
   let effectiveQuestion: string = (task as any).question || '';
   if ((task as any).lesson_builder && isMathsTask) {
     const { data: act } = await supabase
-      .from('task_activities').select('activity, is_differentiated')
+      .from('task_activities').select('activity, is_differentiated, task_version')
       .eq('task_id', task_id as string).eq('student_id', user.id).maybeSingle();
-    const reskinned = act?.is_differentiated && act.activity && typeof (act.activity as any).question === 'string'
+    const activityIsCurrent = !!act
+      && (Number(act.task_version) || 1) === (Number((task as any).task_version) || 1);
+    const reskinned = activityIsCurrent
+      && act?.is_differentiated
+      && act.activity
+      && typeof (act.activity as any).question === 'string'
       ? String((act.activity as any).question).trim() : '';
     if (reskinned) effectiveQuestion = reskinned;
   }
@@ -230,6 +237,7 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
         question: haikuQuestion,
         draft: haikuDraft,
         family,
+        outcomes: buildOutcomePromptContext((task as any).outcomes).text,
       });
       // Pull the skill read out — it's captured for the skill database, kept
       // out of the feedback blob.
@@ -248,6 +256,13 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
     }
   }
 
+  const taskContext = buildTaskContextSnapshot({
+    ...(task as any),
+    // A differentiated maths question is part of the student's actual task
+    // context. Freeze that variant, not the generic class question.
+    question: isExamSubmission ? (task as any).question : effectiveQuestion,
+  });
+
   const { data: insertedSub, error: insertErr } = await supabase.from('submissions').insert({
     student_id: user.id,
     task_id: task_id as string,
@@ -258,6 +273,7 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
     course: task.course,
     draft_text: draftText,
     feedback: insightsFeedback,
+    task_context: taskContext,
     skill_assessment: skillAssessment,
     draft_version: nextVersion,
     submitted_for_marking: true,

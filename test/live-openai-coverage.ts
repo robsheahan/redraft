@@ -7,7 +7,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { callText, callTool } from '../lib/anthropic-tool-call.js';
+import { callTool } from '../lib/anthropic-tool-call.js';
+import { CRITERIA_GENERATION_TOOL } from '../lib/criteria-generation.js';
 import {
   CLASS_FEEDBACK_TOOL,
   COMMON_GAPS_TOOL,
@@ -16,6 +17,7 @@ import {
   MATHS_STRUCTURE_WORKING_TOOL,
 } from '../lib/feedback-tools.js';
 import { PROFILE_TOOL } from '../lib/student-profile.js';
+import { MARKING_GUIDELINE_TOOL } from '../lib/marking-guideline-generation.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 for (const name of ['../.env', '../.env.local']) {
@@ -64,19 +66,9 @@ await structured('cohort-insights', 'claude-sonnet-test', COMMON_GAPS_TOOL,
   'Fabricated cohort of 12 submissions: six describe instead of analysing; four omit evidence; two lack conclusions. Return concise common gaps.');
 await structured('class-feedback', 'claude-sonnet-test', CLASS_FEEDBACK_TOOL,
   'Fabricated class: students identify relevant ideas but need stronger causal explanation and evidence. Return concise class feedback.');
-
-for (const [name, prompt] of [
-  ['criteria-authoring', 'Create a concise five-band A–E rubric for a fabricated 10-mark analysis question. Plain text only.'],
-  ['maths-guideline-authoring', 'Create a concise descending three-mark guideline for solving 2x+3=7. Plain text only.'],
-] as const) {
-  const started = Date.now();
-  const result = await callText({
-    provider: 'openai', model: 'claude-sonnet-test', max_tokens: 600,
-    system: 'Return concise plain text only for this fabricated ProofReady integration test.',
-    user: prompt, retries: 1, label: `coverage:${name}`,
-  });
-  if (!result.value.trim()) throw new Error(`${name} returned empty output`);
-  console.log(`✓ ${name} ${Date.now() - started}ms chars=${result.value.length}`);
-}
+await structured('criteria-authoring', 'claude-sonnet-test', CRITERIA_GENERATION_TOOL,
+  'Fabricated 10-mark analysis task. Return three analytic criteria with sequential IDs, explicit task-requirement coverage, no outcome references, and allocations totalling 10.');
+await structured('maths-guideline-authoring', 'claude-sonnet-test', MARKING_GUIDELINE_TOOL,
+  'Fabricated three-mark task: solve 2x+3=7. Return exactly three cumulative lines worth 3, 2 and 1 marks. Criterion text contains no mark labels.');
 
 console.log('Live OpenAI workload coverage passed.');

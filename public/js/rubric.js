@@ -5,6 +5,28 @@
  */
 
 (function(global) {
+  var MAX_RUBRIC_ROWS = 12;
+  var MAX_DETAILS_PER_ROW = 12;
+  var MAX_TOTAL_DETAILS = 72;
+  var MAX_DETAIL_CHARS = 1500;
+
+  function withinRubricLimits(parsed) {
+    if (!parsed) return null;
+    var rows = parsed.format === 'band' ? parsed.bands : parsed.criteria;
+    if (!Array.isArray(rows) || rows.length < 1 || rows.length > MAX_RUBRIC_ROWS) return null;
+    var totalDetails = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var details = parsed.format === 'band' ? rows[i].criteria : rows[i].details;
+      if (!Array.isArray(details) || details.length > MAX_DETAILS_PER_ROW) return null;
+      totalDetails += details.length;
+      if (totalDetails > MAX_TOTAL_DETAILS) return null;
+      if (details.some(function(detail) {
+        return typeof detail !== 'string' || !detail.trim() || detail.length > MAX_DETAIL_CHARS;
+      })) return null;
+    }
+    return parsed;
+  }
+
   /**
    * Parse a criteria text blob into structured band rows.
    * Returns { bands: [{range, criteria[]}], headers: [] } or null if no band structure.
@@ -35,23 +57,86 @@
     });
     if (pipeRows.length >= 2) {
       // First row is the header if its cells look like header words
-      var TABLE_HEADER_WORDS = /^(range|descriptor|description|band|bands?|criteria|criterion|marks?|grade|level|guidelines?)$/i;
+      var TABLE_HEADER_WORDS = /^(range|descriptor|description|band|bands?|criteria|criterion|marks?|grade|label|level|performance\s+level|standard|standards|id|criterion\s+id|guidelines?)$/i;
       var firstLooksLikeHeader = pipeRows[0].every(function(c) {
         return TABLE_HEADER_WORDS.test(c) || c.length === 0;
       });
+      var headerCells = firstLooksLikeHeader ? pipeRows[0] : [];
       var dataRows = firstLooksLikeHeader ? pipeRows.slice(1) : pipeRows;
       if (dataRows.length >= 2 && dataRows[0].length >= 2) {
-        // Detect which column holds short numeric values ("6", "(13-15)", "13-15 marks")
-        var col0Numeric = dataRows.every(function(r) { return /^\(?\s*\d{1,2}(\s*[–\-]\s*\d{1,2})?\s*\)?\s*(marks?)?$/i.test(r[0]); });
-        var col1Numeric = dataRows.every(function(r) { return /^\(?\s*\d{1,2}(\s*[–\-]\s*\d{1,2})?\s*\)?\s*(marks?)?$/i.test(r[1]); });
-        var marksCol = col1Numeric && !col0Numeric ? 1 : 0;
-        var descCol = marksCol === 0 ? 1 : 0;
-        var criteria = dataRows.map(function(row) {
-          var marks = (row[marksCol] || '').replace(/\s+marks?$/i, '').replace(/-/g, '–').trim();
-          var desc = row.slice(0).filter(function(_, i) { return i !== marksCol; }).join(' ').trim();
-          return { name: desc, range: marks, details: [] };
-        }).filter(function(c) { return c.name; });
-        if (criteria.length >= 2) return { criteria: criteria, format: 'criterion' };
+        // Detect which column holds short numeric values ("6", "(13-15)",
+        // "13-15 marks"). A leading range/grade column denotes performance
+        // bands; a final marks column denotes separable criteria.
+        var numericCell = /^\(?\s*\d{1,2}(?:\s*(?:to|[–—\-])\s*\d{1,2})?\s*\)?\s*(?:marks?)?$/i;
+        var numericCol = -1;
+        for (var column = 0; column < dataRows[0].length; column++) {
+          if (dataRows.every(function(row) { return numericCell.test(row[column] || ''); })) {
+            numericCol = column;
+            break;
+          }
+        }
+        if (numericCol >= 0) {
+          var bandLetterCol = -1;
+          for (var before = 0; before < numericCol; before++) {
+            if (dataRows.every(function(row) {
+              return /^(?:(?:band|grade)\s+)?[A-G]$/i.test(row[before] || '');
+            })) {
+              bandLetterCol = before;
+              break;
+            }
+          }
+          var bandLabelCol = -1;
+          for (var labelColumn = 0; labelColumn < headerCells.length; labelColumn++) {
+            if (/^(?:label|level|performance\s+level|standard|standards)$/i.test(headerCells[labelColumn])) {
+              bandLabelCol = labelColumn;
+              break;
+            }
+          }
+          var isBandTable = numericCol === 0 || bandLetterCol >= 0;
+          if (isBandTable) {
+            var tableBands = dataRows.map(function(row) {
+              var range = (row[numericCol] || '')
+                .replace(/\s+marks?$/i, '')
+                .replace(/\s+to\s+/i, '–')
+                .replace(/[—-]/g, '–')
+                .replace(/[()]/g, '')
+                .trim();
+              var letter = bandLetterCol >= 0
+                ? (row[bandLetterCol] || '').replace(/^(?:band|grade)\s+/i, '').trim()
+                : null;
+              var label = bandLabelCol >= 0 ? (row[bandLabelCol] || '').trim() : null;
+              var descriptors = row.filter(function(cell, cellIndex) {
+                return cellIndex !== numericCol
+                  && cellIndex !== bandLetterCol
+                  && cellIndex !== bandLabelCol;
+              }).map(function(cell) { return cell.trim(); }).filter(Boolean);
+              return { range: range, criteria: descriptors, letter: letter || null, label: label || null };
+            });
+            var limitedTableBands = withinRubricLimits({ bands: tableBands, format: 'band' });
+            if (limitedTableBands && tableBands.length >= 2) return limitedTableBands;
+          } else {
+            var criterionIdCol = -1;
+            for (var idColumn = 0; idColumn < dataRows[0].length; idColumn++) {
+              if (idColumn !== numericCol && dataRows.every(function(row) {
+                return /^C\d{1,2}$/i.test(row[idColumn] || '');
+              })) {
+                criterionIdCol = idColumn;
+                break;
+              }
+            }
+            var criteria = dataRows.map(function(row) {
+              var marks = (row[numericCol] || '').replace(/\s+marks?$/i, '').replace(/[—-]/g, '–').trim();
+              var desc = row.filter(function(_, cellIndex) {
+                return cellIndex !== numericCol && cellIndex !== criterionIdCol;
+              }).join(' ').trim();
+              var parsedCriterion = { name: desc, range: marks, details: [] };
+              if (criterionIdCol >= 0) parsedCriterion.id = row[criterionIdCol].toUpperCase();
+              return parsedCriterion;
+            }).filter(function(c) { return c.name; });
+            var limitedTableCriteria = withinRubricLimits({ criteria: criteria, format: 'criterion' });
+            if (limitedTableCriteria && criteria.length >= 2) return limitedTableCriteria;
+          }
+        }
       }
     }
 
@@ -180,13 +265,20 @@
       // "A (17–20): Highly Developed" or "Grade A (21–25 marks) Description..."
       // followed by content on the same line.
       var inlineBandMatch = line.match(/^(?:(?:Band|Grade)\s+)?([A-G])?\s*\(?\s*(\d{1,2})(?:\s*[–\-]\s*(\d{1,2}))?\s*(?:marks?)?\s*\)?\s*(?:marks?)?\s*[:\-]?\s*(.+)$/i);
-      if (inlineBandMatch && !line.match(/^•/)) {
+      var explicitCriterionLine = /^(?:(?:criterion|criteria)\s*\d{1,2}|C\d{1,2})\s*[\.\):\-]/i.test(line);
+      if (inlineBandMatch && !line.match(/^•/) && !explicitCriterionLine) {
         pushBand(inlineBandMatch[1], inlineBandMatch[2], inlineBandMatch[3]);
         var rest = inlineBandMatch[4].trim().replace(/^[•*\-]\s*/, '');
         if (rest && BAND_LABEL_RE.test(rest)) {
           currentBand.label = rest;
         } else if (rest) {
-          currentBand.criteria.push(rest);
+          var labelledDescriptor = rest.match(/^([^:–—]+)\s*[:–—]\s*(.+)$/);
+          if (labelledDescriptor && BAND_LABEL_RE.test(labelledDescriptor[1].trim())) {
+            currentBand.label = labelledDescriptor[1].trim();
+            currentBand.criteria.push(labelledDescriptor[2].trim());
+          } else {
+            currentBand.criteria.push(rest);
+          }
         }
         continue;
       }
@@ -206,7 +298,7 @@
         var bHigh = parseInt(b.range.split('–')[1]);
         return bHigh - aHigh;
       });
-      return { bands: bands, format: 'band' };
+      return withinRubricLimits({ bands: bands, format: 'band' });
     }
 
     // Second try: criterion-list format — lines like
@@ -214,7 +306,7 @@
     //   "Criteria 1: Use of examples (3-5)"
     //   "1. Analysis 2-4 marks"
     // each followed by an optional bullet-pointed description.
-    var criterionHeaderRegex = /^(?:criterion|criteria)?\s*\d+\s*[\.\):\-]\s*(.+)$/i;
+    var criterionHeaderRegex = /^(?:(?:criterion|criteria)\s*)?((?:C)?\d{1,2})\s*[\.\):\-]\s*(.+)$/i;
     var criteria = [];
     var currentCriterion = null;
     for (var k = 0; k < lines.length; k++) {
@@ -226,11 +318,14 @@
       // Need the rest of the line to look like a criterion name (not a mark range line)
       if (mCrit && !markRangeRegex.test(line2)) {
         // Extract mark range if present within the criterion name
-        var rest = mCrit[1];
-        var rangeMatch = rest.match(/\(?\s*(\d{1,2}\s*[–\-]\s*\d{1,2})\s*\)?\s*marks?\s*\)?/i);
+        var suppliedId = /^C\d{1,2}$/i.test(mCrit[1]) ? mCrit[1].toUpperCase() : null;
+        var rest = mCrit[2];
+        var allocationPattern = /\(?\s*(\d{1,2}(?:\s*[–\-]\s*\d{1,2})?)\s*\)?\s*marks?\s*\)?/i;
+        var rangeMatch = rest.match(allocationPattern);
         var range = rangeMatch ? rangeMatch[1].replace(/-/g, '–') : '';
-        var name = rest.replace(/\s*\(?\s*\d{1,2}\s*[–\-]\s*\d{1,2}\s*\)?\s*marks?\s*\)?/i, '').trim();
+        var name = rest.replace(allocationPattern, '').trim();
         currentCriterion = { name: name || rest.trim(), range: range, details: [] };
+        if (suppliedId) currentCriterion.id = suppliedId;
         criteria.push(currentCriterion);
         continue;
       }
@@ -241,7 +336,9 @@
       }
     }
 
-    if (criteria.length >= 2) return { criteria: criteria, format: 'criterion' };
+    if (criteria.length >= 2) {
+      return withinRubricLimits({ criteria: criteria, format: 'criterion' });
+    }
 
     // Third try: multi-part rubric (HSC short-answer-style)
     //   Part (a) - 3 marks: Identifies relevant features...
@@ -305,7 +402,7 @@
           details: details,
         };
       });
-      return { criteria: partCriteria, format: 'criterion' };
+      return withinRubricLimits({ criteria: partCriteria, format: 'criterion' });
     }
 
     return null;
@@ -330,21 +427,27 @@
   }
 
   // Parse a range string like "3-5", "3–5", "(3-5)" into {min, max}.
-  function parseRange(rangeStr) {
+  // In an analytic criterion, "Analysis (3 marks)" means an allocation of
+  // 0–3, not the single attainable score 3. Band lookup can opt out so a
+  // one-score band such as "5" still means 5–5.
+  function parseRange(rangeStr, singleIsMaximum) {
     if (!rangeStr) return null;
     var s = String(rangeStr).replace(/[–—]/g, '-');
     var m = s.match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/);
     if (!m) {
-      // Single-number "rank" like "5" — treat as min=max
+      // Single-number criterion allocation like "3 marks" → 0–3 by default.
       var n = s.match(/(\d+(?:\.\d+)?)/);
-      if (n) { var v = parseFloat(n[1]); return { min: v, max: v }; }
+      if (n) {
+        var v = parseFloat(n[1]);
+        return singleIsMaximum === false ? { min: v, max: v } : { min: 0, max: v };
+      }
       return null;
     }
     return { min: parseFloat(m[1]), max: parseFloat(m[2]) };
   }
 
   function rangeContains(rangeStr, mark) {
-    var b = parseRange(rangeStr);
+    var b = parseRange(rangeStr, false);
     if (!b || mark == null || isNaN(mark)) return false;
     return mark >= b.min && mark <= b.max;
   }
@@ -360,7 +463,7 @@
     // skip the regex parser entirely. Falls back to the regex parser when
     // no structured rubric is available (legacy tasks, parse failed).
     var parsed = (structured && (structured.format === 'band' || structured.format === 'criterion'))
-      ? structured
+      ? withinRubricLimits(structured)
       : null;
     var text = textOrStructured;
     if (!parsed) {
@@ -439,8 +542,73 @@
     return '<div class="criteria-block">' + e(normalised) + '</div>';
   }
 
+  function criteriaStructuredMarkTotal(structured) {
+    if (!structured || structured.format !== 'criterion' || !Array.isArray(structured.criteria)) return null;
+    var total = 0;
+    for (var i = 0; i < structured.criteria.length; i++) {
+      var bounds = parseRange(structured.criteria[i] && structured.criteria[i].range);
+      if (!bounds || !Number.isFinite(bounds.max)) return null;
+      total += bounds.max;
+    }
+    return total;
+  }
+
+  function renderCriteriaUsePreview(structured, escapeFn, meta) {
+    if (!structured || structured.format !== 'criterion' || !Array.isArray(structured.criteria)) return '';
+    var e = escapeFn || function(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+    var generation = structured.generation || {};
+    var total = criteriaStructuredMarkTotal(structured);
+    var expected = meta && Number.isFinite(Number(meta.total_marks)) ? Number(meta.total_marks) : null;
+    var kind = (meta && meta.rubric_kind) || generation.rubric_kind || '';
+    var kindLabel = kind === 'success_criteria' ? 'Focused success criteria'
+      : kind === 'analytic_criteria' ? 'Analytic criteria' : 'Structured criteria';
+    var outcomes = Array.isArray(generation.outcome_coverage) ? generation.outcome_coverage : [];
+    var outcomeLabels = {};
+    outcomes.forEach(function(outcome) {
+      if (!outcome || !outcome.outcome_id) return;
+      outcomeLabels[outcome.outcome_id] = outcome.code || outcome.descriptor || outcome.outcome_id;
+    });
+    var aligned = outcomes.filter(function(o) { return o && o.status === 'aligned'; });
+    var unresolved = outcomes.filter(function(o) { return o && o.status === 'unresolved'; });
+    var notAligned = outcomes.filter(function(o) { return o && o.status === 'not_aligned'; });
+    var requirements = Array.isArray(generation.task_coverage) ? generation.task_coverage : [];
+    var uncovered = requirements.filter(function(r) { return !Array.isArray(r && r.criterion_ids) || r.criterion_ids.length === 0; });
+    var marksOk = expected == null || total == null || expected === total;
+
+    var html = '<div class="criteria-use-preview"><div class="criteria-use-title">How ProofReady will use this</div>';
+    html += '<div class="criteria-use-stats"><span><strong>' + e(String(structured.criteria.length)) + '</strong> criteria</span>';
+    if (total != null) {
+      html += '<span class="' + (marksOk ? '' : 'is-warning') + '"><strong>' + e(String(total)) + '</strong>';
+      html += expected != null ? ' / ' + e(String(expected)) + ' marks allocated</span>' : ' marks allocated</span>';
+    }
+    html += '<span>' + e(kindLabel) + '</span></div><div class="criteria-use-list">';
+    structured.criteria.forEach(function(criterion) {
+      var bounds = parseRange(criterion && criterion.range);
+      html += '<div><strong>' + e((criterion && criterion.name) || 'Unnamed criterion') + '</strong>';
+      if (bounds) html += ' · ' + e(String(bounds.max)) + ' mark' + (bounds.max === 1 ? '' : 's');
+      var refs = Array.isArray(criterion && criterion.outcome_references) ? criterion.outcome_references : [];
+      if (refs.length) html += ' · outcomes ' + e(refs.map(function(ref) { return outcomeLabels[ref] || ref; }).join(', '));
+      html += '</div>';
+    });
+    html += '</div>';
+    if (outcomes.length) {
+      html += '<div class="criteria-use-coverage"><strong>Outcome coverage:</strong> ' + e(String(aligned.length)) + ' aligned';
+      if (notAligned.length) html += ', <span class="is-warning">' + e(String(notAligned.length)) + ' not yet represented</span>';
+      if (unresolved.length) html += ', <span class="is-warning">' + e(String(unresolved.length)) + ' need a descriptor</span>';
+      html += '</div>';
+    } else {
+      html += '<div class="criteria-use-coverage">No syllabus outcomes were supplied for alignment.</div>';
+    }
+    if (!marksOk) html += '<div class="criteria-use-warning">The criterion allocations do not match the task total. Regenerate or edit the task marks before saving.</div>';
+    if (uncovered.length) html += '<div class="criteria-use-warning">' + e(String(uncovered.length)) + ' task requirement' + (uncovered.length === 1 ? ' is' : 's are') + ' not covered.</div>';
+    html += '<div class="criteria-use-note">Feedback is checked against these criteria and their linked outcomes. You can edit the wording; manual edits are re-checked when you save.</div></div>';
+    return html;
+  }
+
   global.parseRubric = parseRubric;
   global.renderRubric = renderRubric;
   global.rubricParseRange = parseRange;
   global.rubricRangeContains = rangeContains;
+  global.criteriaStructuredMarkTotal = criteriaStructuredMarkTotal;
+  global.renderCriteriaUsePreview = renderCriteriaUsePreview;
 })(typeof window !== 'undefined' ? window : this);

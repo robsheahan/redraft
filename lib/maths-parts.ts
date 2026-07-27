@@ -25,6 +25,8 @@ export interface MathsPart {
   marking_guideline?: string;
   /** Optional. The per-part correctness anchor — NEVER sent to students. */
   worked_solution?: string;
+  /** Canonical task-outcome ids explicitly mapped to this part. */
+  outcome_ids?: string[];
 }
 
 export const MAX_PARTS = 12;
@@ -103,6 +105,13 @@ export function validateMathsParts(raw: unknown): { error: string } | ValidatedP
       if (ws.length > MAX_HIDDEN) return { error: `Part ${n} worked solution is too long.` };
       part.worked_solution = ws;
     }
+    if (Array.isArray(p?.outcome_ids)) {
+      const outcomeIds = Array.from(new Set(p.outcome_ids
+        .map((value: unknown) => typeof value === 'string' ? value.trim() : '')
+        .filter(Boolean)))
+        .slice(0, 12) as string[];
+      part.outcome_ids = outcomeIds;
+    }
 
     out.push(part);
   }
@@ -128,6 +137,7 @@ export function studentPartsView(parts: unknown, opts?: { isGraded?: boolean }):
       text: typeof p?.text === 'string' ? p.text : '',
     };
     if (typeof p?.marks === 'number') out.marks = p.marks;
+    if (Array.isArray(p?.outcome_ids)) out.outcome_ids = p.outcome_ids.slice(0, 12);
     if (reveal && typeof p?.marking_guideline === 'string') out.marking_guideline = p.marking_guideline;
     // worked_solution is never included.
     return out;

@@ -43,6 +43,13 @@ export interface FeedbackQuestion {
    *  criterion is covered inside the question's validated evidence map. Raw
    *  text, parsed client-side. */
   criteria_text?: string;
+  /** Validated authoring-time structure; used by feedback/marking renderers. */
+  criteria_structured?: unknown;
+  /** Opaque generated-candidate payload, revalidated by api/task on save. */
+  criteria_generation?: unknown;
+  criteria_generation_meta?: unknown;
+  /** Canonical task-outcome ids explicitly mapped to this question. */
+  outcome_ids?: string[];
   /** Optional per-question stimulus files (sources, data tables). */
   attachments: ExamAttachment[];
   /** multiple_choice only — 2–6 answer options (stable ids). */
@@ -62,6 +69,14 @@ const MAX_OPTION_TEXT = 1000;
 const MAX_OPTION_FEEDBACK = 1500;
 const USELESS_OPTION_FEEDBACK =
   /^(?:(?:(?:this|that|it|the\s+answer|your\s+answer|your\s+choice|this\s+option)\s+(?:is|was)\s+|that['’]s\s+)?(?:not\s+)?(?:correct|right|wrong|incorrect)|(?:please\s+)?try\s+again|not\s+quite|good\s+try|good\s+job|well\s+done)[.!?]*$/i;
+
+function cleanOutcomeIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(new Set(raw
+    .map((value) => typeof value === 'string' ? value.trim() : '')
+    .filter(Boolean)))
+    .slice(0, 12);
+}
 
 /** Coerce a client attachment list to the stored shape (mirrors exam-questions). */
 function cleanAttachments(raw: unknown): ExamAttachment[] {
@@ -123,6 +138,9 @@ export function validateFeedbackQuestions(raw: unknown): { error: string } | Val
 
     const type: 'text' | 'multiple_choice' = q?.type === 'multiple_choice' ? 'multiple_choice' : 'text';
     const attachments = cleanAttachments(q?.attachments);
+    const hasOutcomeMapping = Object.prototype.hasOwnProperty.call(q || {}, 'outcome_ids')
+      || Object.prototype.hasOwnProperty.call(q || {}, 'outcomeIds');
+    const outcomeIds = cleanOutcomeIds(q?.outcome_ids ?? q?.outcomeIds);
 
     if (type === 'multiple_choice') {
       const rawOptions = Array.isArray(q?.options) ? q.options : [];
@@ -159,14 +177,30 @@ export function validateFeedbackQuestions(raw: unknown): { error: string } | Val
       if (!correct || !seenOptionIds.has(correct)) {
         return { error: `Question ${n} needs a correct answer selected.` };
       }
-      out.push({ id, type, text, marks, attachments, options, correct_option_id: correct });
+      out.push({
+        id,
+        type,
+        text,
+        marks,
+        attachments,
+        options,
+        correct_option_id: correct,
+        ...(hasOutcomeMapping ? { outcome_ids: outcomeIds } : {}),
+      });
     } else {
       const question: FeedbackQuestion = { id, type: 'text', text, marks, attachments };
       const criteria = typeof q?.criteria_text === 'string' ? q.criteria_text.trim() : '';
       if (criteria) {
         if (criteria.length > MAX_CRITERIA_TEXT) return { error: `Question ${n} criteria are too long.` };
         question.criteria_text = criteria;
+        if (q?.criteria_generation && typeof q.criteria_generation === 'object') {
+          question.criteria_generation = q.criteria_generation;
+        }
+        if (q?.criteria_generation_meta && typeof q.criteria_generation_meta === 'object') {
+          question.criteria_generation_meta = q.criteria_generation_meta;
+        }
       }
+      if (hasOutcomeMapping) question.outcome_ids = outcomeIds;
       out.push(question);
     }
 

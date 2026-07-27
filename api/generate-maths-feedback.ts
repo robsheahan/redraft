@@ -47,6 +47,28 @@ import {
   validateMathsDiagnostic,
   validateMathsHolistic,
 } from '../lib/maths-feedback-validation.js';
+import {
+  compileFeedbackGuidance,
+  type FeedbackGuidanceInput,
+} from '../lib/feedback-guidance.js';
+import {
+  buildFeedbackOutcomeContext,
+  type FeedbackOutcomeContext,
+} from '../lib/feedback-outcome-context.js';
+import {
+  buildFeedbackTraceEnvelope,
+  extractTeacherTrace,
+  validateTeacherTraceContract,
+  type SanitisedTeacherTrace,
+  type TeacherTraceContract,
+} from '../lib/feedback-trace.js';
+import {
+  buildTaskContextSnapshot,
+  taskContextPublicMeta,
+  type TaskContextSnapshot,
+} from '../lib/task-context.js';
+import { generateInsightsSignals } from '../lib/insights-signals-feedback.js';
+import { resolveGuidanceIndependentSkillAssessment } from '../lib/guidance-independent-skills.js';
 
 const MAX_DRAFTS = 3;
 const MAX_LINES_SINGLE = 60;
@@ -189,7 +211,13 @@ export function buildMultipartMathsFeedback(
 ): Record<string, any> {
   return {
     kind: 'maths_multipart',
-    parts: partResults.map(({ skill_assessment, generation, ...shown }) => shown),
+    parts: partResults.map(({
+      skill_assessment,
+      generation,
+      _teacher_trace,
+      _trace_context,
+      ...shown
+    }) => shown),
     task_parts: studentPartsView(authoredParts, { isGraded: false }),
     generation: {
       feedback_version: 2,
@@ -216,9 +244,11 @@ export async function runPassBWithVerifier(args: {
   hiddenText?: string | null;
   visibleStudentText?: string | null;
   visibleQuestionText?: string | null;
+  teacherTraceContract?: TeacherTraceContract;
 }): Promise<{
   line_annotations: any[];
   step_gaps: any[];
+  teacher_trace?: unknown;
   generation: MathsPassGeneration;
 }> {
   const {
@@ -229,6 +259,7 @@ export async function runPassBWithVerifier(args: {
     hiddenText,
     visibleStudentText,
     visibleQuestionText,
+    teacherTraceContract,
   } = args;
   const BASE_MAX_ITERS = 6;
   const MAX_REPAIRS = 2;
@@ -263,10 +294,17 @@ export async function runPassBWithVerifier(args: {
         visibleStudentText,
         visibleQuestionText,
       );
-      if (validation.ok) {
+      const traceValidation = teacherTraceContract
+        ? validateTeacherTraceContract(
+            (diagnostic.input as any)?.teacher_trace,
+            teacherTraceContract,
+          )
+        : { ok: true as const };
+      if (validation.ok && traceValidation.ok) {
         console.log('[maths:perline] diagnostic after', iter + 1, 'turn(s),', checksRun, 'equivalence check(s),', repairsRequested, 'repair(s)');
         return {
           ...validation.value,
+          teacher_trace: (diagnostic.input as any)?.teacher_trace,
           generation: {
             provider: 'anthropic',
             model: typeof (resp as any).model === 'string'
@@ -281,7 +319,11 @@ export async function runPassBWithVerifier(args: {
       }
 
       if (repairsRequested >= MAX_REPAIRS) {
-        throw new Error(`Pass B returned an invalid diagnostic after ${repairsRequested} repair attempt(s): ${validation.errors.join('; ')}`);
+        const errors = [
+          ...(validation.ok ? [] : validation.errors),
+          ...(traceValidation.ok ? [] : traceValidation.errors),
+        ];
+        throw new Error(`Pass B returned an invalid diagnostic after ${repairsRequested} repair attempt(s): ${errors.join('; ')}`);
       }
       repairsRequested++;
       repairPending = true;
@@ -290,7 +332,10 @@ export async function runPassBWithVerifier(args: {
       if (lastIter) turnLimit++;
 
       const repairInstruction = buildMathsDiagnosticRepairInstruction(
-        validation.errors,
+        [
+          ...(validation.ok ? [] : validation.errors),
+          ...(traceValidation.ok ? [] : traceValidation.errors),
+        ],
         expectedLineCount,
       );
       const toolResults = blocks
@@ -500,7 +545,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
   // Draft version + prior-draft check.
   const { data: priorSubs, error: priorErr } = await supabase
     .from('submissions')
-    .select('draft_version, working_lines, part_working, feedback')
+    .select('draft_version, working_lines, part_working, feedback, task_context')
     .eq('student_id', user.id)
     .eq('task_id', task_id)
     .order('draft_version', { ascending: true });
@@ -516,7 +561,10 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
 
   const stem = String(task.question || '').trim();
   const courseName = task.course || undefined;
-  const teacherNotes = task.notes || null;
+  const feedbackGuidance: FeedbackGuidanceInput =
+    task.feedback_guidance ?? task.notes ?? null;
+  const taskOutcomeContext = buildFeedbackOutcomeContext(task.outcomes);
+  let taskContext: TaskContextSnapshot = buildTaskContextSnapshot(task as any);
   // Year level drives stage-appropriate voice + category filtering. Missing
   // metadata stays neutral; it must never silently activate HSC conventions.
   const graduationYear = (user.user_metadata as any)?.graduation_year;
@@ -526,6 +574,21 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
 
   const authoredParts: MathsPart[] = Array.isArray(task.parts) ? task.parts : [];
   const isMultipart = authoredParts.length > 0;
+  const outcomeContextForPart = (part?: MathsPart | null) => {
+    const ids = part && Array.isArray(part.outcome_ids)
+      ? new Set(part.outcome_ids)
+      : null;
+    return buildFeedbackOutcomeContext(
+      ids
+        ? taskOutcomeContext.outcomes.filter((outcome) => ids.has(outcome.id))
+        : taskOutcomeContext.outcomes,
+    );
+  };
+  const priorMatchesContext = (submission: any, context: TaskContextSnapshot) => {
+    const captured = submission?.task_context;
+    if (captured?.context_hash) return captured.context_hash === context.context_hash;
+    return context.task_version === 1;
+  };
 
   const latest = priorCount > 0 ? priorSubs![priorCount - 1] : null;
   const unchanged = latest && (isMultipart
@@ -559,9 +622,12 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
     // Closure over client/systems/teacherNotes/task_id/user.
     async function diagnoseQuestion(qArgs: {
       question: string;
+      questionId?: string | null;
+      partId?: string | null;
       markingGuideline: string | null;
       workedSolution: string | null;
       workingLines: WorkingLine[];
+      outcomeContext: FeedbackOutcomeContext;
       priorParts?: Array<{ label: string; text: string; workingLines: WorkingLine[]; workedSolution: string | null }>;
       priorDrafts?: Array<{ draftVersion: number; workingLines: WorkingLine[]; feedback: any }>;
     }): Promise<{
@@ -574,8 +640,29 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
         quality_gate_passed: true;
         passes: { per_line: MathsPassGeneration; holistic: MathsPassGeneration };
       };
+      teacherTrace: SanitisedTeacherTrace | null;
+      traceContext: {
+        guidanceHash: string;
+        guidanceReferences: ReturnType<typeof compileFeedbackGuidance>['traceItems'];
+        outcomeReferences: FeedbackOutcomeContext['references'];
+      };
     }> {
       const visibleStudentMath = qArgs.workingLines.map(flattenWorkingLine).join('\n');
+      const guidanceScope = {
+        questionId: qArgs.questionId || undefined,
+        partId: qArgs.partId || undefined,
+      };
+      const compiledGuidance = compileFeedbackGuidance(feedbackGuidance, {
+        target: guidanceScope,
+        sources: {
+          taskSource: qArgs.question,
+          // The marking guideline is private. It can inform correctness
+          // checking, but cannot make an otherwise optional method or
+          // presentation feature into a student requirement.
+          criteriaSource: null,
+          draft: visibleStudentMath,
+        },
+      });
       // Pass B runs as a tool-use loop: the model can call check_equivalence
       // (deterministic, lib/maths-verify.ts) to verify algebra before judging a
       // line, then emits the diagnostic.
@@ -584,10 +671,24 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
         expectedLineCount: qArgs.workingLines.length,
         visibleStudentText: visibleStudentMath,
         visibleQuestionText: qArgs.question,
+        teacherTraceContract: {
+          guidanceIds: compiledGuidance.guidanceIds,
+          outOfScopeGuidanceIds: compiledGuidance.outOfScopeGuidanceIds,
+          ignoredGuidanceIds: compiledGuidance.ignoredAuthorityDirectiveIds,
+          unavailableAppliedGuidanceIds: [
+            ...compiledGuidance.outOfScopeGuidanceIds,
+            ...compiledGuidance.ignoredAuthorityDirectiveIds,
+            ...compiledGuidance.unsupportedPriorityIds,
+          ],
+          outcomeIds: qArgs.outcomeContext.traceIds,
+          draft: visibleStudentMath,
+          privateText: compiledGuidance.privateAnchorText,
+          visibleText: [qArgs.question, visibleStudentMath].filter(Boolean).join('\n'),
+        },
         hiddenText: [
           qArgs.markingGuideline,
           qArgs.workedSolution,
-          teacherNotes,
+          compiledGuidance.hiddenText,
           ...(qArgs.priorParts || []).map((part) => part.workedSolution),
         ].filter(Boolean).join('\n'),
         user: buildMathsPerLineUserPrompt({
@@ -595,10 +696,22 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
           markingGuideline: qArgs.markingGuideline,
           workedSolution: qArgs.workedSolution,
           workingLines: qArgs.workingLines,
-          teacherNotes,
+          feedbackGuidance,
+          guidanceScope,
+          questionId: qArgs.questionId,
+          partId: qArgs.partId,
+          outcomes: qArgs.outcomeContext.lines,
           priorParts: qArgs.priorParts,
         }),
       });
+      const extractedTrace = extractTeacherTrace(
+        { teacher_trace: passB.teacher_trace },
+        {
+          guidanceIds: compiledGuidance.guidanceIds,
+          outcomeIds: qArgs.outcomeContext.traceIds,
+          draft: visibleStudentMath,
+        },
+      );
       let holistic: ValidatedMathsHolistic & { generation: MathsPassGeneration };
       try {
         const baseHolisticUser = buildMathsHolisticUserPrompt({
@@ -635,10 +748,17 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
             holistic: holistic.generation,
           },
         },
+        teacherTrace: extractedTrace.trace,
+        traceContext: {
+          guidanceHash: compiledGuidance.hash,
+          guidanceReferences: compiledGuidance.traceItems,
+          outcomeReferences: qArgs.outcomeContext.references,
+        },
       };
     }
 
     let feedback: any;
+    let feedbackTrace: Record<string, any> | null = null;
     let skillAssessment: any[] | null = null;
     let storedQuestion = stem;
     let storedWorkingLines: WorkingLine[] | null = null;
@@ -689,6 +809,8 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
           },
           skill_assessment: [] as any[],
           generation: null as any,
+          _teacher_trace: null as SanitisedTeacherTrace | null,
+          _trace_context: null as any,
         };
         // A part the student left blank gets an empty entry — no LLM call.
         if (myWorking.length === 0) {
@@ -700,7 +822,9 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
           workingLines: pwMap.get(pp.id)?.working_lines || [],
           workedSolution: typeof pp.worked_solution === 'string' ? pp.worked_solution : null,
         }));
-        const priorDrafts = (priorSubs || []).map((sub: any) => {
+        const priorDrafts = (priorSubs || [])
+          .filter((sub: any) => priorMatchesContext(sub, taskContext))
+          .map((sub: any) => {
           const priorPart = Array.isArray(sub.part_working)
             ? sub.part_working.find((item: any) => item?.part_id === part.id)
             : null;
@@ -715,9 +839,11 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
         }).filter((item: any) => item.workingLines.length > 0);
         const d = await diagnoseQuestion({
           question: composePartQuestion(stem, part),
+          partId: part.id,
           markingGuideline: typeof part.marking_guideline === 'string' ? part.marking_guideline : null,
           workedSolution: typeof part.worked_solution === 'string' ? part.worked_solution : null,
           workingLines: myWorking,
+          outcomeContext: outcomeContextForPart(part),
           priorParts,
           priorDrafts,
         });
@@ -732,6 +858,8 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
           revision_progress: d.holistic.revision_progress,
           skill_assessment: Array.isArray(d.holistic.skill_assessment) ? d.holistic.skill_assessment : [],
           generation: d.generation,
+          _teacher_trace: d.teacherTrace,
+          _trace_context: d.traceContext,
         };
       }));
       console.log('[generate-maths-feedback] multi-part (', authoredParts.length, 'parts) in', Date.now() - tM0, 'ms');
@@ -739,6 +867,24 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
       // feedback.parts drops skill_assessment and provenance. Per-part
       // provenance has one canonical home under feedback.generation.parts.
       feedback = buildMultipartMathsFeedback(partResults, authoredParts);
+      feedbackTrace = {
+        schema_version: 1,
+        kind: 'maths_multipart',
+        task_version: taskContext.task_version,
+        parts: partResults.map((result, index) => {
+          const context = result._trace_context;
+          return {
+            part_id: authoredParts[index]?.id || result.part_id,
+            trace: buildFeedbackTraceEnvelope({
+              trace: result._teacher_trace || null,
+              guidanceHash: context?.guidanceHash || null,
+              guidanceReferences: context?.guidanceReferences || [],
+              outcomeReferences: context?.outcomeReferences
+                || outcomeContextForPart(authoredParts[index]).references,
+            }),
+          };
+        }),
+      };
       // Collapse duplicate dimensions across parts into one signal each. A raw
       // flatMap produces multiple rows for the same dimension (e.g. M2 on parts
       // (a) and (b)), which then trips the (student, dimension) upsert cardinality
@@ -770,9 +916,13 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
       // question per student — evaluate against the version they actually answered.
       if (task.lesson_builder) {
         const { data: act } = await supabase
-          .from('task_activities').select('activity')
+          .from('task_activities').select('activity, task_version')
           .eq('task_id', task_id).eq('student_id', user.id).maybeSingle();
-        const vq = act && act.activity && typeof act.activity.question === 'string' ? act.activity.question.trim() : '';
+        const activityIsCurrent = !!act
+          && (Number(act.task_version) || 1) === (Number(task.task_version) || 1);
+        const vq = activityIsCurrent && act.activity && typeof act.activity.question === 'string'
+          ? act.activity.question.trim()
+          : '';
         if (vq) { question = vq; questionWasReskinned = true; }
       }
       const markingGuideline = typeof task.marking_guideline === 'string' ? task.marking_guideline : null;
@@ -790,7 +940,13 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
         return res.status(400).json({ error: 'That\'s a lot of lines — please trim to under 60.' });
       }
 
-      const priorDrafts = (priorSubs || []).map((sub: any) => ({
+      taskContext = buildTaskContextSnapshot({
+        ...(task as any),
+        question,
+      });
+      const priorDrafts = (priorSubs || [])
+        .filter((sub: any) => priorMatchesContext(sub, taskContext))
+        .map((sub: any) => ({
         draftVersion: Number(sub.draft_version) || 1,
         workingLines: sanitiseLines(sub.working_lines),
         feedback: sub.feedback || null,
@@ -800,6 +956,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
         markingGuideline,
         workedSolution,
         workingLines: lines,
+        outcomeContext: outcomeContextForPart(null),
         priorDrafts,
       });
       feedback = {
@@ -814,6 +971,17 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
         generation: d.generation,
       };
       skillAssessment = Array.isArray(d.holistic.skill_assessment) ? d.holistic.skill_assessment : null;
+      feedbackTrace = {
+        schema_version: 1,
+        kind: 'maths',
+        task_version: taskContext.task_version,
+        trace: buildFeedbackTraceEnvelope({
+          trace: d.teacherTrace,
+          guidanceHash: d.traceContext.guidanceHash,
+          guidanceReferences: d.traceContext.guidanceReferences,
+          outcomeReferences: d.traceContext.outcomeReferences,
+        }),
+      };
 
       storedQuestion = question;
       storedWorkingLines = lines;
@@ -822,6 +990,38 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
       draftText = lines.map(flattenWorkingLine).join('\n');
       successWorking = { working_lines: lines };
     }
+
+    skillAssessment = await resolveGuidanceIndependentSkillAssessment({
+      guidance: feedbackGuidance,
+      coupledAssessment: skillAssessment,
+      generateIndependent: async () => {
+        const cleanSignals = await generateInsightsSignals({
+          course: task.course || null,
+          question: isMultipart
+            ? [
+                stem,
+                ...authoredParts.map((part) => `${part.label} ${part.text}`),
+              ].filter(Boolean).join('\n')
+            : storedQuestion,
+          draft: draftText,
+          family: 'maths',
+          outcomes: taskOutcomeContext.text,
+        });
+        return cleanSignals.skill_assessment;
+      },
+      onIndependentError: (error) => {
+        captureError(error, {
+          stage: 'skill-assessment-independent-maths',
+          task_id,
+          user_id: user.id,
+        });
+      },
+    });
+
+    feedback.generation = {
+      ...(feedback.generation || {}),
+      task_version: taskContext.task_version,
+    };
 
     const insertPayload: any = {
       student_id: user.id,
@@ -835,6 +1035,8 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
       part_working: storedPartWorking,
       input_mode: storedInputMode,
       feedback,
+      task_context: taskContext,
+      feedback_trace: feedbackTrace,
       skill_assessment: skillAssessment,
       draft_version: draftVersion,
       keystroke_count: typeof keystroke_count === 'number' ? keystroke_count : null,
@@ -855,6 +1057,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
         task_id,
         draftVersion,
         maxDrafts: MAX_DRAFTS,
+        taskContext: taskContextPublicMeta(taskContext),
       },
     };
 
@@ -867,7 +1070,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
       console.warn('[generate-maths-feedback] duplicate draft insert ignored (idempotent)', { task_id, user_id: user.id, draftVersion });
       const { data: persistedWinner, error: winnerErr } = await supabase
         .from('submissions')
-        .select('feedback, working_lines, part_working, question, course, draft_version, submitted_for_marking')
+        .select('feedback, working_lines, part_working, question, course, draft_version, submitted_for_marking, task_context')
         .eq('student_id', user.id)
         .eq('task_id', task_id)
         .eq('draft_version', draftVersion)
@@ -926,6 +1129,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-maths-feedback'
           question: persistedWinner.question ?? successPayload.meta.question,
           course: persistedWinner.course ?? successPayload.meta.course,
           draftVersion: Number(persistedWinner.draft_version) || draftVersion,
+          taskContext: taskContextPublicMeta(persistedWinner.task_context),
         },
       });
     }

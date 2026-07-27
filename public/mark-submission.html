@@ -228,6 +228,19 @@
     .exam-inline-auto-badge.is-wrong { background: #fee2e2; color: #991b1b; }
     .exam-inline-auto-note { font-size: 12px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.3px; font-weight: 600; }
     .exam-marking { display: flex; flex-direction: column; gap: 18px; }
+    .exam-criteria-marking { margin-top: 14px; padding: 14px; border: 1px solid #f6d9bb; border-radius: 10px; background: #fffaf3; }
+    .exam-criteria-title { font-size: 13px; font-weight: 800; color: #92400e; margin-bottom: 7px; }
+    .exam-criteria-captured { white-space: pre-wrap; font-size: 12.5px; line-height: 1.55; color: #4b5563; padding: 10px 12px; background: #fff; border: 1px solid #ece4d6; border-radius: 7px; }
+    .exam-criterion-entry { display: grid; grid-template-columns: minmax(0, 1fr) 80px; gap: 10px 14px; padding: 12px 0; border-bottom: 1px solid #f1e4d3; }
+    .exam-criterion-entry:last-of-type { border-bottom: none; }
+    .exam-criterion-id { display: inline-block; margin-right: 6px; color: #b45309; font-size: 11px; font-weight: 800; }
+    .exam-criterion-name { font-size: 13px; font-weight: 700; color: #111827; }
+    .exam-criterion-details { margin: 5px 0 0 18px; color: #6b7280; font-size: 12px; line-height: 1.45; }
+    .exam-criterion-mark-wrap { display: flex; align-items: center; justify-content: flex-end; gap: 5px; color: #6b7280; font-size: 12px; }
+    .exam-criterion-mark-input { width: 55px; padding: 7px; border: 1px solid #ed7615; border-radius: 6px; text-align: center; font-family: inherit; font-size: 14px; font-weight: 700; }
+    .exam-criterion-note-input { grid-column: 1 / -1; width: 100%; min-height: 48px; resize: vertical; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; font: 12.5px/1.45 inherit; }
+    .exam-criterion-subtotal { display: flex; justify-content: space-between; gap: 12px; padding-top: 10px; font-size: 12.5px; color: #6b7280; }
+    .exam-criterion-subtotal strong { color: #111827; }
     .exam-total-card { border-color: #f6d9bb; background: #fffaf3; }
     .exam-total-hint { font-size: 12.5px; color: #9ca3af; margin: 0 0 10px; }
     /* Per-question annotation section inside each answer card */
@@ -297,6 +310,7 @@
     let teacherAnnotations = [];   // [{quote, comment, category, start, end, question_id?}]
     let criterionMarksState = {};  // {criterionName: number}
     let examTextMarks = {};        // multi-question exam: {question_id: number} teacher marks for text questions
+    let examCriterionMarksState = {}; // {question_id: {criterion_id: {mark, note}}}
     let bandMarkState = null;      // for band rubrics
     let pendingSelection = null;   // {start, end, quote}
     let dialogOpen = false;
@@ -325,17 +339,71 @@
         task.class = taskData.class || null;
         document.getElementById('backLink').href = 'task-detail.html?id=' + encodeURIComponent(task.id);
 
-        // Maths submissions go through the per-line marking surface.
-        if (task.subject_type === 'maths') {
-          window.location.href = 'mark-submission-maths.html?task_id=' + encodeURIComponent(taskId) + '&submission_id=' + encodeURIComponent(submissionId);
-          return;
-        }
-
         if (!tsRes.ok) { container.innerHTML = '<div class="error">Could not load submissions for this task.</div>'; return; }
         const tsData = await tsRes.json();
         const row = (tsData.submissions || []).find(s => s.id === submissionId);
         if (!row) { container.innerHTML = '<div class="error">Submission not found in this task.</div>'; return; }
+        const recordedContext = row.task_context;
+        const hasRecordedContext = recordedContext !== null && recordedContext !== undefined;
+        if (hasRecordedContext && (
+          typeof recordedContext !== 'object'
+          || Array.isArray(recordedContext)
+          || recordedContext.schema_version !== 1
+        )) {
+          container.innerHTML = '<div class="error">This submission has an unsupported recorded task context. Marking cannot continue safely.</div>';
+          return;
+        }
+
+        // Route by the immutable submission snapshot. Only submissions created
+        // before task-context capture existed may fall back to the live task.
+        const captured = hasRecordedContext ? recordedContext : null;
+        const submissionSubjectType = captured
+          ? captured.subject_type
+          : (task.subject_type === 'maths' ? 'maths' : 'essay');
+        if (submissionSubjectType !== 'essay' && submissionSubjectType !== 'maths') {
+          container.innerHTML = '<div class="error">The recorded task context has no recognised subject type. Marking cannot continue safely.</div>';
+          return;
+        }
+        if (submissionSubjectType === 'maths') {
+          window.location.replace('mark-submission-maths.html' + window.location.search + window.location.hash);
+          return;
+        }
+
         submission = row;
+        // Mark against the task context captured when this submission was made.
+        // The live task may have been edited since then; silently applying the
+        // latest rubric would make historical feedback and marking disagree.
+        const liveVersionValue = Number(task.task_version);
+        const liveVersion = Number.isInteger(liveVersionValue) && liveVersionValue > 0
+          ? liveVersionValue : null;
+        task.live_task_version = liveVersion;
+        task.context_is_legacy = !hasRecordedContext;
+        if (captured) {
+          const capturedVersionValue = Number(captured.task_version);
+          const capturedVersion = Number.isInteger(capturedVersionValue) && capturedVersionValue > 0
+            ? capturedVersionValue : null;
+          const preserved = {
+            id: task.id,
+            class_id: task.class_id,
+            class: task.class,
+            published_at: task.published_at,
+            lti_line_item_url: task.lti_line_item_url,
+          };
+          [
+            'title', 'instructions', 'question', 'questions', 'parts', 'course',
+            'task_type', 'task_mode', 'subject_type', 'completion_only', 'total_marks', 'outcomes',
+            'criteria_text', 'criteria_structured', 'marking_guideline',
+            'due_date', 'time_limit_minutes',
+          ].forEach(key => {
+            if (Object.prototype.hasOwnProperty.call(captured, key)) task[key] = captured[key];
+          });
+          Object.assign(task, preserved);
+          if (capturedVersion !== null) task.task_version = capturedVersion;
+          task.context_version_missing = capturedVersion === null;
+          task.context_is_historical = capturedVersion !== null
+            && liveVersion !== null
+            && capturedVersion !== liveVersion;
+        }
         // Stash the full submission list so "Save and Next" can find the
         // next unmarked submission without re-fetching.
         window.__allSubmissions = tsData.submissions || [];
@@ -345,7 +413,25 @@
 
         // Hydrate state from existing grade (if re-editing)
         if (Array.isArray(submission.teacher_annotations)) teacherAnnotations = submission.teacher_annotations.slice();
-        if (Array.isArray(submission.criterion_marks)) {
+        if (
+          submission.criterion_marks &&
+          submission.criterion_marks.schema_version === 1 &&
+          submission.criterion_marks.kind === 'exam_question_criteria' &&
+          Array.isArray(submission.criterion_marks.questions)
+        ) {
+          submission.criterion_marks.questions.forEach(question => {
+            if (!question || typeof question.question_id !== 'string' || !Array.isArray(question.criteria)) return;
+            const questionState = {};
+            question.criteria.forEach(criterion => {
+              if (!criterion || typeof criterion.criterion_id !== 'string') return;
+              questionState[criterion.criterion_id] = {
+                mark: typeof criterion.mark === 'number' ? criterion.mark : null,
+                note: typeof criterion.note === 'string' ? criterion.note : '',
+              };
+            });
+            examCriterionMarksState[question.question_id] = questionState;
+          });
+        } else if (Array.isArray(submission.criterion_marks)) {
           submission.criterion_marks.forEach(m => { if (m && m.name) criterionMarksState[m.name] = m.mark; });
         } else if (submission.criterion_marks && typeof submission.criterion_marks === 'object' && submission.criterion_marks.mark != null) {
           bandMarkState = submission.criterion_marks.mark;
@@ -381,6 +467,175 @@
       return (task.questions || []).find(q => q.id === qid) || null;
     }
 
+    function examCriterionMaximum(range) {
+      if (typeof range !== 'string') return null;
+      const normal = range.replace(/[–—]/g, '-');
+      const pair = normal.match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/);
+      if (pair) {
+        const max = Math.max(Number(pair[1]), Number(pair[2]));
+        return Number.isFinite(max) ? max : null;
+      }
+      const single = normal.match(/(\d+(?:\.\d+)?)/);
+      return single ? Number(single[1]) : null;
+    }
+
+    function sameExamMark(left, right) {
+      return Math.abs(left - right) <= 1e-9;
+    }
+
+    // The task object is replaced with submission.task_context above. Gate on
+    // context_is_legacy so mutable live criteria are never presented as captured.
+    function capturedExamCriteriaForQuestion(question) {
+      if (
+        !question ||
+        task.context_is_legacy ||
+        task.task_mode !== 'marked_task' ||
+        question.type !== 'text' ||
+        typeof question.criteria_text !== 'string' ||
+        !question.criteria_text.trim() ||
+        typeof question.marks !== 'number' ||
+        !Number.isFinite(question.marks) ||
+        question.marks <= 0
+      ) return null;
+
+      const structured = question.criteria_structured;
+      const sourceRows = structured && structured.format === 'criterion' && Array.isArray(structured.criteria)
+        ? structured.criteria.slice(0, 12)
+        : [];
+      if (sourceRows.length) {
+        const seen = new Set();
+        const criteria = [];
+        let allocated = 0;
+        let valid = true;
+        sourceRows.forEach((row, index) => {
+          if (!row || typeof row !== 'object') { valid = false; return; }
+          const suppliedId = typeof row.id === 'string' ? row.id.trim().toUpperCase() : '';
+          const criterionId = /^C\d{1,2}$/.test(suppliedId) ? suppliedId : 'C' + (index + 1);
+          const maximum = examCriterionMaximum(row.range);
+          if (seen.has(criterionId) || maximum == null || maximum <= 0) {
+            valid = false;
+            return;
+          }
+          seen.add(criterionId);
+          allocated += maximum;
+          criteria.push({
+            criterion_id: criterionId,
+            name: typeof row.name === 'string' && row.name.trim() ? row.name.trim() : 'Criterion ' + (index + 1),
+            max: maximum,
+            details: Array.isArray(row.details)
+              ? row.details.filter(detail => typeof detail === 'string' && detail.trim()).slice(0, 12)
+              : [],
+          });
+        });
+        if (valid && sameExamMark(allocated, question.marks)) {
+          return { criteria_text: question.criteria_text.trim(), criteria };
+        }
+      }
+      return {
+        criteria_text: question.criteria_text.trim(),
+        criteria: [{
+          criterion_id: 'C1',
+          name: 'Overall response against the captured criteria',
+          max: question.marks,
+          details: [],
+        }],
+      };
+    }
+
+    function isTransitionalNumericExamGrade() {
+      return !!(
+        submission &&
+        submission.graded_at &&
+        submission.criterion_marks == null
+      );
+    }
+
+    function usesExamCriterionBreakdown(question) {
+      return !!capturedExamCriteriaForQuestion(question) && !isTransitionalNumericExamGrade();
+    }
+
+    function renderTransitionalExamCriteriaReference(question) {
+      const captured = capturedExamCriteriaForQuestion(question);
+      if (!captured) return '';
+      return '<div class="exam-criteria-marking">' +
+        '<div class="exam-criteria-title">Captured marking criteria</div>' +
+        '<div class="exam-criteria-captured">' + e(captured.criteria_text) + '</div>' +
+        '<div class="exam-criterion-subtotal"><span>This grade predates criterion breakdowns. ' +
+          'Its existing numeric question mark remains editable below.</span></div></div>';
+    }
+
+    function renderExamCriteriaMarking(question) {
+      const captured = capturedExamCriteriaForQuestion(question);
+      if (!captured) return '';
+      let html = '<div class="exam-criteria-marking" data-criteria-question="' + e(question.id) + '">';
+      html += '<div class="exam-criteria-title">Captured marking criteria</div>';
+      html += '<div class="exam-criteria-captured">' + e(captured.criteria_text) + '</div>';
+      captured.criteria.forEach(criterion => {
+        html += '<div class="exam-criterion-entry">';
+        html += '<div><span class="exam-criterion-id">' + e(criterion.criterion_id) + '</span>';
+        html += '<span class="exam-criterion-name">' + e(criterion.name) + '</span>';
+        if (criterion.details.length) {
+          html += '<ul class="exam-criterion-details">' + criterion.details.map(detail =>
+            '<li>' + e(detail) + '</li>'
+          ).join('') + '</ul>';
+        }
+        html += '</div>';
+        html += '<label class="exam-criterion-mark-wrap">';
+        html += '<input type="number" class="exam-criterion-mark-input" data-qid="' + e(question.id) +
+          '" data-cid="' + e(criterion.criterion_id) + '" min="0" max="' + e(String(criterion.max)) +
+          '" step="0.5" aria-label="' + e(question.id + ' ' + criterion.criterion_id + ' mark') +
+          '"> / ' + e(String(criterion.max)) + '</label>';
+        html += '<textarea class="exam-criterion-note-input" data-qid="' + e(question.id) +
+          '" data-cid="' + e(criterion.criterion_id) + '" maxlength="1000" placeholder="Optional note for this criterion"></textarea>';
+        html += '</div>';
+      });
+      html += '<div class="exam-criterion-subtotal"><span>The criterion sum is the question mark.</span>';
+      html += '<strong><span id="examCriterionTotal_' + e(question.id) + '">—</span> / ' +
+        e(String(question.marks)) + '</strong></div></div>';
+      return html;
+    }
+
+    function updateExamCriterionQuestion(questionId) {
+      const question = examQuestionById(questionId);
+      const captured = capturedExamCriteriaForQuestion(question);
+      if (!captured) return;
+      const state = examCriterionMarksState[questionId] || {};
+      let complete = true;
+      let total = 0;
+      captured.criteria.forEach(criterion => {
+        const entry = state[criterion.criterion_id];
+        if (!entry || typeof entry.mark !== 'number' || !Number.isFinite(entry.mark)) {
+          complete = false;
+          return;
+        }
+        total += entry.mark;
+      });
+      const display = document.getElementById('examCriterionTotal_' + questionId);
+      if (complete) {
+        examTextMarks[questionId] = total;
+        if (display) display.textContent = String(total);
+      } else {
+        delete examTextMarks[questionId];
+        if (display) display.textContent = '—';
+      }
+      updateExamTotal();
+    }
+
+    function taskContextNotice() {
+      if (task.context_is_legacy) {
+        return '<div class="exam-note"><strong>Legacy — context not recorded.</strong> This submission predates task-context snapshots, so marking uses the current task details.</div>';
+      }
+      if (task.context_version_missing) {
+        return '<div class="exam-note"><strong>Captured task context — version not recorded.</strong> Marking uses the stored task details for this submission.</div>';
+      }
+      if (task.context_is_historical) {
+        return '<div class="exam-note"><strong>Historical task version.</strong> This submission is being marked against version '
+          + e(String(task.task_version)) + '; the task is now version ' + e(String(task.live_task_version))
+          + '. Existing feedback is not recalculated after a task edit.</div>';
+      }
+      return '';
+    }
+
     function render(studentName) {
       if (isExamSubmission()) return renderExamMarking(studentName);
       const container = document.getElementById('content');
@@ -394,6 +649,7 @@
       if (task.title) metaParts.push(e(task.title));
       if (task.class && task.class.name) metaParts.push(e(task.class.name));
       html += '<div class="task-meta">' + metaParts.join(' · ') + '</div>';
+      html += taskContextNotice();
 
       html += '<div class="student-strip">';
       html += '<span class="student-name">' + e(studentName) + '</span>';
@@ -551,6 +807,7 @@
       if (task.title) metaParts.push(e(task.title));
       if (task.class && task.class.name) metaParts.push(e(task.class.name));
       html += '<div class="task-meta">' + metaParts.join(' · ') + '</div>';
+      html += taskContextNotice();
 
       html += '<div class="student-strip">';
       html += '<span class="student-name">' + e(studentName) + '</span>';
@@ -587,10 +844,16 @@
           html += '<div class="draft-text exam-answer-draft" data-qid="' + e(a.question_id) + '" id="examDraft_' + e(a.question_id) + '">' + renderExamAnswerDraft(a) + '</div>';
           html += '<div class="exam-ann-section"><div class="exam-ann-head">Annotations</div>';
           html += '<div class="annotation-cards" id="examAnn_' + e(a.question_id) + '">' + renderExamQuestionAnnotations(a.question_id) + '</div></div>';
-          html += '<div class="exam-inline-mark">';
-          html += '<label class="exam-inline-mark-label" for="examMark_' + e(a.question_id) + '">Mark</label>';
-          html += '<input type="number" id="examMark_' + e(a.question_id) + '" class="exam-mark-input" data-qid="' + e(a.question_id) + '" min="0" max="' + e(String(a.marks)) + '" step="0.5">';
-          html += '<span class="exam-inline-mark-max">/ ' + e(String(a.marks)) + '</span></div>';
+          const capturedCriteria = capturedExamCriteriaForQuestion(q);
+          if (capturedCriteria && usesExamCriterionBreakdown(q)) {
+            html += renderExamCriteriaMarking(q);
+          } else {
+            if (capturedCriteria) html += renderTransitionalExamCriteriaReference(q);
+            html += '<div class="exam-inline-mark">';
+            html += '<label class="exam-inline-mark-label" for="examMark_' + e(a.question_id) + '">Mark</label>';
+            html += '<input type="number" id="examMark_' + e(a.question_id) + '" class="exam-mark-input" data-qid="' + e(a.question_id) + '" min="0" max="' + e(String(a.marks)) + '" step="0.5">';
+            html += '<span class="exam-inline-mark-max">/ ' + e(String(a.marks)) + '</span></div>';
+          }
         }
         html += '</div>';
       });
@@ -649,6 +912,42 @@
           else examTextMarks[inp.dataset.qid] = val;
           updateExamTotal();
         });
+      });
+      document.querySelectorAll('.exam-criterion-mark-input').forEach(inp => {
+        const qid = inp.dataset.qid;
+        const cid = inp.dataset.cid;
+        const questionState = examCriterionMarksState[qid] || {};
+        const stored = questionState[cid];
+        if (stored && typeof stored.mark === 'number') inp.value = stored.mark;
+        inp.addEventListener('input', () => {
+          const value = inp.value === '' ? null : parseFloat(inp.value);
+          if (!examCriterionMarksState[qid]) examCriterionMarksState[qid] = {};
+          const current = examCriterionMarksState[qid][cid] || { mark: null, note: '' };
+          examCriterionMarksState[qid][cid] = {
+            ...current,
+            mark: value != null && Number.isFinite(value) ? value : null,
+          };
+          updateExamCriterionQuestion(qid);
+        });
+      });
+      document.querySelectorAll('.exam-criterion-note-input').forEach(input => {
+        const qid = input.dataset.qid;
+        const cid = input.dataset.cid;
+        const questionState = examCriterionMarksState[qid] || {};
+        const stored = questionState[cid];
+        if (stored && typeof stored.note === 'string') input.value = stored.note;
+        input.addEventListener('input', () => {
+          if (!examCriterionMarksState[qid]) examCriterionMarksState[qid] = {};
+          const current = examCriterionMarksState[qid][cid] || { mark: null, note: '' };
+          examCriterionMarksState[qid][cid] = { ...current, note: input.value };
+        });
+      });
+      answers.forEach(answer => {
+        if (answer.type === 'multiple_choice') return;
+        const question = examQuestionById(answer.question_id);
+        if (usesExamCriterionBreakdown(question)) {
+          updateExamCriterionQuestion(answer.question_id);
+        }
       });
       wireSelection();
       updateExamTotal();
@@ -1075,15 +1374,59 @@
       }
     }
 
-    // Multi-question exam: send per-text-question marks (MC stays auto, server-
-    // side) + annotations + comment. The server recomputes total_mark.
+    // Multi-question exam: MC stays auto-marked. Captured criteria-backed
+    // written questions send every stable C# mark/note; their criterion sum is
+    // the question mark. Other written questions retain the numeric-only path.
     async function saveExamGrade(nextSubmissionId) {
       const questionMarks = [];
+      const criterionQuestions = [];
+      let criteriaError = '';
       (submission.answers || []).forEach(a => {
+        if (criteriaError) return;
         if (a.type === 'multiple_choice') return; // auto-marked server-side
-        const m = examTextMarks[a.question_id];
-        if (typeof m === 'number') questionMarks.push({ question_id: a.question_id, mark: m });
+        const question = examQuestionById(a.question_id);
+        const captured = capturedExamCriteriaForQuestion(question);
+        if (captured && usesExamCriterionBreakdown(question)) {
+          const state = examCriterionMarksState[a.question_id] || {};
+          const criteria = captured.criteria.map(criterion => {
+            const entry = state[criterion.criterion_id] || {};
+            return {
+              criterion_id: criterion.criterion_id,
+              mark: entry.mark,
+              note: typeof entry.note === 'string' ? entry.note.trim() : '',
+            };
+          });
+          const incomplete = criteria.find(item =>
+            typeof item.mark !== 'number' || !Number.isFinite(item.mark)
+          );
+          if (incomplete) {
+            const questionIndex = (submission.answers || [])
+              .findIndex(answer => answer.question_id === a.question_id);
+            criteriaError = 'Enter a mark for every criterion in ' +
+              (questionIndex >= 0 ? 'question ' + (questionIndex + 1) : a.question_id) +
+              '.';
+            return;
+          }
+          const invalid = criteria.find((item, index) =>
+            item.mark < 0 || item.mark > captured.criteria[index].max
+          );
+          if (invalid) {
+            criteriaError = a.question_id + ' ' + invalid.criterion_id +
+              ' must be between 0 and its available marks.';
+            return;
+          }
+          const mark = criteria.reduce((sum, item) => sum + item.mark, 0);
+          questionMarks.push({ question_id: a.question_id, mark });
+          criterionQuestions.push({ question_id: a.question_id, criteria });
+          return;
+        }
+        const mark = examTextMarks[a.question_id];
+        if (typeof mark === 'number') questionMarks.push({ question_id: a.question_id, mark });
       });
+      if (criteriaError) {
+        alert(criteriaError);
+        return;
+      }
       const teacherComment = document.getElementById('teacherComment').value.trim();
 
       const btn = document.getElementById('saveGradeBtn');
@@ -1092,14 +1435,22 @@
       btn.textContent = 'Saving...';
       if (nextBtn) nextBtn.disabled = true;
       try {
+        const requestBody = {
+          submission_id: submission.id,
+          question_marks: questionMarks,
+          teacher_comment: teacherComment || null,
+          teacher_annotations: teacherAnnotations,
+        };
+        if (criterionQuestions.length) {
+          requestBody.criterion_marks = {
+            schema_version: 1,
+            kind: 'exam_question_criteria',
+            questions: criterionQuestions,
+          };
+        }
         const res = await authFetch('/api/submission-grade', {
           method: 'PUT',
-          body: JSON.stringify({
-            submission_id: submission.id,
-            question_marks: questionMarks,
-            teacher_comment: teacherComment || null,
-            teacher_annotations: teacherAnnotations,
-          }),
+          body: JSON.stringify(requestBody),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to save grade');

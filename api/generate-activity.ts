@@ -30,6 +30,7 @@ import {
   safeScaffolding,
   safeStudentFocus,
 } from '../lib/lesson-activity-safety.js';
+import { buildOutcomePromptContext } from '../lib/task-outcomes.js';
 
 const MODEL = 'claude-sonnet-5';
 
@@ -63,9 +64,10 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
 
   // Already locked? Return it as-is (stable across the student's drafts).
   const { data: existing } = await supabase
-    .from('task_activities').select('activity, is_differentiated')
+    .from('task_activities').select('activity, is_differentiated, task_version')
     .eq('task_id', task_id).eq('student_id', user.id).maybeSingle();
-  if (existing) {
+  const currentTaskVersion = Number(task.task_version) || 1;
+  if (existing && (Number(existing.task_version) || 1) === currentTaskVersion) {
     return res.status(200).json({
       is_differentiated: !!existing.is_differentiated,
       activity: existing.is_differentiated ? existing.activity : null,
@@ -97,6 +99,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
       is_differentiated: false,
       source_submission_count: 0,
       taxonomy_version: TAXONOMY_VERSION,
+      task_version: currentTaskVersion,
     });
     return res.status(200).json(MAIN_ACTIVITY);
   }
@@ -120,6 +123,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
   // (same outcome + method). With a guideline (written for the base question) or
   // for writing → support-layer only, question unchanged.
   const isMathsReskin = family === 'maths' && !hasGuideline;
+  const outcomeContext = buildOutcomePromptContext(task.outcomes).text;
 
   let value: any;
   try {
@@ -131,13 +135,19 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
       model: MODEL,
       max_tokens: 1024,
       system: isMathsReskin
-        ? buildMathsActivitySystemPrompt({ question: task.question, course: task.course || null, yearLevel })
+        ? buildMathsActivitySystemPrompt({
+            question: task.question,
+            course: task.course || null,
+            yearLevel,
+            outcomes: outcomeContext,
+          })
         : buildActivitySystemPrompt({
             question: task.question,
             criteriaText: task.criteria_text || null,
             course: task.course || null,
             family,
             yearLevel,
+            outcomes: outcomeContext,
           }),
       user: buildActivityUserPrompt(rows),
       tool: isMathsReskin ? DIFFERENTIATED_MATHS_ACTIVITY_TOOL : DIFFERENTIATED_ACTIVITY_TOOL,
@@ -170,6 +180,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
         task_id, student_id: user.id,
         activity: { student_focus: '', scaffolding: [], extension: '' },
         is_differentiated: false, source_submission_count: 0, taxonomy_version: TAXONOMY_VERSION,
+        task_version: currentTaskVersion,
       });
       return res.status(200).json(MAIN_ACTIVITY);
     };
@@ -195,7 +206,11 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
         provider: 'anthropic',
         model: MODEL,
         max_tokens: 1024,
-        system: buildMathsReskinVerifySystemPrompt({ course: task.course || null, yearLevel }),
+        system: buildMathsReskinVerifySystemPrompt({
+          course: task.course || null,
+          yearLevel,
+          outcomes: outcomeContext,
+        }),
         user: buildMathsReskinVerifyUserPrompt({
           originalQuestion: task.question,
           reskinnedQuestion: reskinned,
@@ -242,6 +257,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
         task_id, student_id: user.id,
         activity: { student_focus: '', scaffolding: [], extension: '' },
         is_differentiated: false, source_submission_count: 0, taxonomy_version: TAXONOMY_VERSION,
+        task_version: currentTaskVersion,
       });
       return res.status(200).json(MAIN_ACTIVITY);
     }
@@ -255,6 +271,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-activity' }, as
     is_differentiated: true,
     source_submission_count: sourceCount,
     taxonomy_version: TAXONOMY_VERSION,
+    task_version: currentTaskVersion,
   });
   // Stability is part of correctness: never show a per-student variant unless
   // the exact variant is locked for later feedback and teacher marking.

@@ -213,6 +213,15 @@ try {
     typeof criteriaResponse.body.criteria_text === 'string'
       ? criteriaResponse.body.criteria_text
       : '';
+  const generatedCriteria = Array.isArray(criteriaResponse.body?.criteria_generation?.criteria)
+    ? criteriaResponse.body.criteria_generation.criteria
+    : [];
+  const generatedCriteriaMarks = generatedCriteria.reduce(
+    (total, criterion) => total + (
+      Number.isInteger(criterion?.max_marks) ? criterion.max_marks : 0
+    ),
+    0,
+  );
 
   const result = {
     health: {
@@ -251,9 +260,11 @@ try {
     ai: {
       status: criteriaResponse.status,
       generated_nonempty: criteria.trim().length > 0,
-      generated_all_five_bands: ['A ', 'B ', 'C ', 'D ', 'E '].every(
-        (band) => criteria.includes(band),
-      ),
+      generated_kind: criteriaResponse.body?.rubric_kind ?? null,
+      generated_structured_criteria: generatedCriteria.length,
+      generated_marks_total: generatedCriteriaMarks,
+      generated_without_fixed_grade_bands:
+        !/(?:common grade scale|\bgrade\s+[a-e]\b|\bband\s+[a-e]\b|%)/i.test(criteria),
     },
   };
 
@@ -273,7 +284,10 @@ try {
     result.storage.project_ref_header === TARGET_PROJECT_REF &&
     result.ai.status === 200 &&
     result.ai.generated_nonempty &&
-    result.ai.generated_all_five_bands;
+    result.ai.generated_kind === 'success_criteria' &&
+    result.ai.generated_structured_criteria >= 1 &&
+    result.ai.generated_marks_total === 5 &&
+    result.ai.generated_without_fixed_grade_bands;
 
   process.stdout.write(`${JSON.stringify({ ...result, all_passed: allPassed }, null, 2)}\n`);
   if (!allPassed) process.exitCode = 1;

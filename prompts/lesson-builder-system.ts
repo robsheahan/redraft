@@ -10,7 +10,7 @@
 
 import { dimensionByKey, type SkillFamily } from '../data/skill-taxonomy.js';
 import type { SkillProfileRow } from '../lib/skill-profile.js';
-import { sanitizeInline, UNTRUSTED_CONTENT_RULE } from '../lib/prompt-safety.js';
+import { sanitizeInline, UNTRUSTED_CONTENT_RULE, wrapUntrusted } from '../lib/prompt-safety.js';
 
 export function buildActivitySystemPrompt(opts: {
   question: string;
@@ -18,8 +18,9 @@ export function buildActivitySystemPrompt(opts: {
   course: string | null;
   family: SkillFamily;
   yearLevel: number | null;
+  outcomes?: string | null;
 }): string {
-  const { question, criteriaText, course, family, yearLevel } = opts;
+  const { question, criteriaText, course, family, yearLevel, outcomes } = opts;
   const subject = family === 'maths' ? 'mathematics' : 'written-response';
   const subjectScaffold = family === 'maths'
     ? 'Maths scaffolding = how to set out and justify working, and where a step needs reasoning shown.'
@@ -33,6 +34,8 @@ export function buildActivitySystemPrompt(opts: {
     `THE TASK (fixed — never change the question, the criteria, or the learning goal):`,
     `Question: ${question}`,
     `Criteria: ${criteriaText || '(none provided)'}`,
+    `Syllabus outcomes (curriculum context only; do not invent meaning or add a task requirement):`,
+    outcomes ? wrapUntrusted('syllabus_outcomes', outcomes) : '(none supplied)',
     course ? `Course: ${course}` : '',
     yearLevel ? `Student year level: Year ${yearLevel}.` : '',
     ``,
@@ -60,13 +63,14 @@ export function buildMathsActivitySystemPrompt(opts: {
   question: string;
   course: string | null;
   yearLevel: number | null;
+  outcomes?: string | null;
   // Conservative dial (default). When false, the re-skin may ONLY vary
   // numbers/coefficients/context and must keep the exact same step structure —
   // the lowest-variance, hardest-to-break form. Flip to true to re-allow the
   // old "at most ±1 step" latitude if numbers-only proves too timid.
   allowStepChange?: boolean;
 }): string {
-  const { question, course, yearLevel, allowStepChange = false } = opts;
+  const { question, course, yearLevel, outcomes, allowStepChange = false } = opts;
   const difficultyRule = allowStepChange
     ? `2. Calibrate DIFFICULTY only. Change numbers/coefficients/context. For a clearly developing student, make it more accessible (cleaner numbers, a more straightforward instance); for a clearly secure/extending student, make it more demanding (messier values, an applied twist). At MOST one added or removed step — never restructure the problem.`
     : `2. Calibrate DIFFICULTY only by changing numbers/coefficients/context — NOT the structure. For a clearly developing student, make it more accessible (cleaner numbers, a more straightforward instance); for a clearly secure/extending student, make it more demanding (messier values, an applied twist). Keep the SAME number of steps and the SAME structure as the original — never add, remove, or reorder a step. If you cannot re-skin within those bounds, set difficulty to "same" and stay as close to the original as possible.`;
@@ -77,13 +81,15 @@ export function buildMathsActivitySystemPrompt(opts: {
     ``,
     `THE ORIGINAL QUESTION (preserve the skill + method exactly):`,
     `Question: ${question}`,
+    `Syllabus outcomes (descriptor-backed context only):`,
+    outcomes ? wrapUntrusted('syllabus_outcomes', outcomes) : '(none supplied — preserve the skill demonstrated by the original question)',
     course ? `Course: ${course}` : '',
     yearLevel ? `Student year level: Year ${yearLevel}.` : '',
     ``,
     `You will be given the student's maths skill profile (per-dimension level 1–5, trend, confidence, signal note).`,
     ``,
     `RULES:`,
-    `1. SAME outcome, SAME solution method. The re-skinned question MUST be solvable with the identical approach as the original and assess the identical skill. Never change the topic or the technique.`,
+    `1. SAME assessed skill, SAME solution method. Where descriptor-backed outcomes were supplied, remain within them. Never infer the meaning of a bare code or change the topic or technique.`,
     difficultyRule,
     `3. Re-skin, do not rewrite — keep the original wording and structure as close as possible. The question must be unambiguous and fully solvable.`,
     `4. Confidence-aware: if the profile is thin (low confidence / few observations), keep the difficulty at or very near the original and set difficulty to "same". Do not flex hard on one data point.`,
@@ -106,19 +112,23 @@ export function buildMathsActivitySystemPrompt(opts: {
 export function buildMathsReskinVerifySystemPrompt(opts: {
   course: string | null;
   yearLevel: number | null;
+  outcomes?: string | null;
 }): string {
-  const { course, yearLevel } = opts;
+  const { course, yearLevel, outcomes } = opts;
   return [
     `You are an experienced NSW NESA mathematics teacher and exam vetter. A class question has been re-skinned into a per-student version. Before any student sees it, you must check the re-skinned version against the original. Be strict: a flawed question handed to a student is worse than no differentiation at all.`,
     ``,
     course ? `Course: ${course}` : '',
     yearLevel ? `Student year level: Year ${yearLevel}.` : '',
+    outcomes
+      ? `Descriptor-backed outcomes (context only):\n${wrapUntrusted('syllabus_outcomes', outcomes)}`
+      : '',
     ``,
     `Do this in order:`,
     `1. Work the RE-SKINNED question fully, from scratch, showing every step to a final answer. Do not assume it is correct — derive it.`,
     `2. Then judge three things independently:`,
     `   - solvable: Is the re-skinned question well-posed, unambiguous, and fully solvable with no missing information or internal contradiction, landing on a definite answer? (A messy or ugly answer is fine; an impossible or under-specified one is not.)`,
-    `   - method_matches: Does it assess the SAME outcome and require the SAME solution method/technique as the original? If an intended worked solution for the original is provided, the re-skin must be solvable by that SAME approach — reject drift even when an answer exists by another route (e.g. a factorising task whose re-skin no longer factorises, so it needs the quadratic formula, is NOT a method match).`,
+    `   - method_matches: Does it assess the SAME skill (and any supplied descriptor-backed outcome) and require the SAME solution method/technique as the original? If an intended worked solution for the original is provided, the re-skin must be solvable by that SAME approach — reject drift even when an answer exists by another route (e.g. a factorising task whose re-skin no longer factorises, so it needs the quadratic formula, is NOT a method match).`,
     `   - difficulty_appropriate: Is it a genuine re-skin — the same kind of task at a sensible difficulty for this student — rather than something materially harder, trivially easier, or restructured? It should take a comparable number of steps to the original.`,
     `3. If you are UNCERTAIN about any of the three, mark it false. Default to rejecting.`,
     ``,

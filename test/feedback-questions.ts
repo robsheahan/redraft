@@ -28,6 +28,15 @@ const validated = validateFeedbackQuestions(validRaw);
 assert.equal('error' in validated, false);
 if ('error' in validated) throw new Error(validated.error);
 assert.equal(validated.questions[0].options?.[0].feedback, validRaw[0].options[0].feedback);
+
+const explicitlyUnmapped = validateFeedbackQuestions([{
+  ...validRaw[0],
+  outcome_ids: [],
+}]);
+assert.equal('error' in explicitlyUnmapped, false);
+if (!('error' in explicitlyUnmapped)) {
+  assert.deepEqual(explicitlyUnmapped.questions[0].outcome_ids, []);
+}
 assert.equal(isFeedbackQuestionsTask({
   task_mode: 'feedback_task',
   subject_type: 'essay',

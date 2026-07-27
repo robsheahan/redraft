@@ -152,6 +152,9 @@ try {
     typeof preview.body.criteria_text === 'string'
       ? preview.body.criteria_text
       : '';
+  const generatedCriteria = Array.isArray(preview.body?.criteria_generation?.criteria)
+    ? preview.body.criteria_generation.criteria
+    : [];
 
   process.stdout.write(
     `${JSON.stringify(
@@ -160,9 +163,16 @@ try {
         protected_teacher_route_accepted: preview.status !== 401 &&
           preview.status !== 403,
         generated_criteria_nonempty: criteria.trim().length > 0,
-        generated_all_five_bands: ['A ', 'B ', 'C ', 'D ', 'E '].every(
-          (band) => criteria.includes(band),
+        generated_kind: preview.body?.rubric_kind ?? null,
+        generated_structured_criteria: generatedCriteria.length,
+        generated_marks_total: generatedCriteria.reduce(
+          (total, criterion) => total + (
+            Number.isInteger(criterion?.max_marks) ? criterion.max_marks : 0
+          ),
+          0,
         ),
+        generated_without_fixed_grade_bands:
+          !/(?:common grade scale|\bgrade\s+[a-e]\b|\bband\s+[a-e]\b|%)/i.test(criteria),
       },
       null,
       2,

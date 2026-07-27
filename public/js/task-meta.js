@@ -1,24 +1,75 @@
 /*
  * Shared rendering helpers for task description + syllabus outcomes.
- * Used by task-detail.html, submit.html, and new-task.html (input normaliser).
  *
- * Exposes on window:
- *   - renderTaskDescription(text, escapeFn)  → HTML string
- *   - renderTaskOutcomes(outcomes, escapeFn) → HTML string
- *   - normaliseOutcomesInput(raw)            → string[]  (clean array)
+ * `window.TaskOutcomes` is the structured editor API. The older
+ * `normaliseOutcomesInput()` string-array helper remains available while the
+ * task forms migrate to structured outcomes.
  */
 (function () {
-  // NESA-style outcome codes. Covers PD4-1, PDHPE12-1, HM-12-06, MA5.3-1,
-  // EN12-1, SC5-7WS, HMS-12-01 etc. The trailing letter-suffix uses a
-  // negative lookahead so we don't eat the first letter of the next word
-  // when codes are glued to descriptors (e.g. "PD4-1Examines factors...").
-  // Leading boundary uses (?<![A-Z]) rather than \b so codes glued to a
-  // preceding lowercase word (e.g. "DescriptorPD4-1") are still detected —
-  // \b doesn't fire on a lowercase->uppercase transition.
-  const OUTCOME_CODE_RE = /(?<![A-Z])[A-Z]{2,8}-?\d{1,3}(?:\.\d{1,2})?-\d{1,3}(?:[A-Z]{1,3}(?![a-z]))?/g;
+  const MAX_TASK_OUTCOMES = 12;
+  const MAX_OUTCOME_DESCRIPTOR_LENGTH = 1000;
+  const MAX_OUTCOME_ID_LENGTH = 96;
+  const MAX_SYLLABUS_TEXT_LENGTH = 200;
+  const MAX_SYLLABUS_URL_LENGTH = 1000;
+  const OUTCOME_CODE_RE =
+    /^[A-Z][A-Z0-9]{1,11}(?:\.\d{1,2})?(?:-[A-Z0-9]{1,12}){1,4}$/;
+  const OUTCOME_CODE_SCAN_RE =
+    /[A-Z][A-Z0-9]{1,11}(?:\.\d{1,2})?(?:\s*[-–—]\s*[A-Z0-9]{1,12}(?![a-z])){1,4}/g;
+  const LEADING_CODE_FALLBACK_RE =
+    /^([A-Za-z][A-Za-z0-9]{1,11}(?:\.\d{1,2})?(?:\s*[-–—]\s*[A-Za-z0-9]{1,12}){1,4})(?=$|[\s:|–—-])/;
+  const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/;
 
   // Section heading markers (Section 1:, Part A:, Step 2., Stage 3 —).
   const SECTION_MARKER_RE = /(^|\n|[\s])((?:Section|Part|Step|Stage)\s+(?:\d+|[A-Z]))[:.\-–—]/g;
+
+  function cleanWhitespace(value) {
+    return typeof value === 'string'
+      ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+      : '';
+  }
+
+  function pushOutcomeIssue(issues, severity, code, message, details) {
+    issues.push(Object.assign({
+      severity: severity || 'error',
+      code: code,
+      message: message,
+    }, details || {}));
+  }
+
+  function normaliseOutcomeCode(value) {
+    const code = cleanWhitespace(value)
+      .toUpperCase()
+      .replace(/[–—]/g, '-')
+      .replace(/\s*-\s*/g, '-');
+    if (
+      !code ||
+      code.length > 64 ||
+      !/\d/.test(code) ||
+      !OUTCOME_CODE_RE.test(code)
+    ) return null;
+    return code;
+  }
+
+  function isOutcomeCode(value) {
+    return normaliseOutcomeCode(value) !== null;
+  }
+
+  function scanOutcomeCodes(text) {
+    const matches = [];
+    const regex = new RegExp(OUTCOME_CODE_SCAN_RE.source, 'g');
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+      const raw = match[0];
+      const start = match.index;
+      const previous = start > 0 ? text[start - 1] : '';
+      const next = text[start + raw.length] || '';
+      if (previous && /[A-Z0-9]/.test(previous)) continue;
+      if (next && /[a-z0-9]/.test(next)) continue;
+      const code = normaliseOutcomeCode(raw);
+      if (code) matches.push({ code: code, start: start, end: start + raw.length });
+    }
+    return matches;
+  }
 
   // Heuristic: is this line a noise/table-header fragment we should drop?
   // Strips known boilerplate phrases and sees if anything substantive remains.
@@ -34,53 +85,642 @@
     return stripped.length === 0;
   }
 
-  function normaliseOutcomesInput(raw) {
-    if (!raw) return [];
-    // Insert a newline before every outcome code so glued-together pasted
-    // tables (where cell boundaries became spaces or nothing) split cleanly.
-    const withBreaks = String(raw).replace(OUTCOME_CODE_RE, m => '\n' + m);
-    return withBreaks
-      .split('\n')
-      .map(l => l.replace(/^\s*[-*•]\s*/, '').trim())
-      .filter(l => l.length > 0)
-      .filter(l => !isNoiseLine(l));
+  function stripEntryDecoration(value) {
+    return String(value || '').replace(/^\s*[-*•]\s*/, '').trim();
   }
 
-  function parseOutcome(entry) {
-    const trimmed = String(entry || '').trim();
-    if (!trimmed) return null;
-    const match = trimmed.match(/^([A-Z]{2,8}-?\d{1,3}(?:\.\d{1,2})?-\d{1,3}(?:[A-Z]{1,3}(?![a-z]))?)/);
-    if (match) {
-      const code = match[1];
-      let descriptor = trimmed.slice(code.length);
-      descriptor = descriptor.replace(/^[\s\-–—:|]+/, '').trim();
-      descriptor = descriptor.replace(/\.{2,}$/, '.').trim();
-      return { code, descriptor };
+  function splitOutcomeText(raw) {
+    const text = typeof raw === 'string' ? raw.replace(/\r\n?/g, '\n').trim() : '';
+    if (!text) return [];
+    const codes = scanOutcomeCodes(text);
+    const entries = [];
+
+    if (codes.length) {
+      const prefix = stripEntryDecoration(text.slice(0, codes[0].start));
+      if (prefix) {
+        prefix
+          .split('\n')
+          .map(stripEntryDecoration)
+          .filter(line => line && !isNoiseLine(line))
+          .forEach(line => entries.push(line));
+      }
+      codes.forEach((located, index) => {
+        const nextStart = index + 1 < codes.length ? codes[index + 1].start : text.length;
+        const segment = stripEntryDecoration(text.slice(located.start, nextStart));
+        if (segment && !isNoiseLine(segment)) entries.push(segment);
+      });
+      return entries;
     }
-    return { code: null, descriptor: trimmed };
+
+    return text
+      .split('\n')
+      .map(stripEntryDecoration)
+      .filter(line => line && !isNoiseLine(line));
   }
 
-  function renderTaskOutcomes(outcomes, escapeFn) {
-    if (!Array.isArray(outcomes) || outcomes.length === 0) return '';
-    // Run each stored entry back through the normaliser so legacy rows
-    // (where the whole NESA table got pasted as one string) still display
-    // as separate code+descriptor rows.
-    const flat = [];
-    outcomes.forEach(o => {
-      normaliseOutcomesInput(String(o || '')).forEach(n => flat.push(n));
+  function extractLeadingCode(value) {
+    const exact = scanOutcomeCodes(value).find(match => match.start === 0);
+    if (exact) {
+      return {
+        code: exact.code,
+        rest: value.slice(exact.end).replace(/^[\s:|–—-]+/, '').trim(),
+      };
+    }
+    const fallback = value.match(LEADING_CODE_FALLBACK_RE);
+    const code = fallback ? normaliseOutcomeCode(fallback[1]) : null;
+    if (!fallback || !code) return null;
+    return {
+      code: code,
+      rest: value.slice(fallback[0].length).replace(/^[\s:|–—-]+/, '').trim(),
+    };
+  }
+
+  function limitedText(raw, max, issues, index, label) {
+    const text = cleanWhitespace(raw);
+    if (!text) return undefined;
+    if (text.length <= max) return text;
+    pushOutcomeIssue(
+      issues,
+      label === 'descriptor' ? 'error' : 'warning',
+      label === 'descriptor' ? 'descriptor_too_long' : 'metadata_truncated',
+      label.charAt(0).toUpperCase() + label.slice(1) + ' is longer than ' + max + ' characters.',
+      { index: index },
+    );
+    return text.slice(0, max).trim();
+  }
+
+  function sourceUrl(raw, issues, index) {
+    const text = limitedText(raw, MAX_SYLLABUS_URL_LENGTH, issues, index, 'source URL');
+    if (!text) return undefined;
+    try {
+      const parsed = new URL(text);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('protocol');
+      return parsed.toString();
+    } catch (_error) {
+      pushOutcomeIssue(
+        issues,
+        'warning',
+        'invalid_source_url',
+        'Outcome source URL must be an absolute HTTP(S) URL.',
+        { index: index },
+      );
+      return undefined;
+    }
+  }
+
+  function normaliseSyllabus(raw, issues, index) {
+    const nested = raw.syllabus && typeof raw.syllabus === 'object' && !Array.isArray(raw.syllabus)
+      ? raw.syllabus
+      : {};
+    const syllabusText = typeof raw.syllabus === 'string' ? raw.syllabus : undefined;
+    const syllabus = {};
+    const year = Number(nested.year != null ? nested.year : raw.syllabus_year);
+
+    syllabus.id = limitedText(
+      nested.id != null ? nested.id : raw.syllabus_id,
+      MAX_SYLLABUS_TEXT_LENGTH, issues, index, 'syllabus id',
+    );
+    syllabus.title = limitedText(
+      nested.title != null ? nested.title : (syllabusText != null ? syllabusText : raw.syllabus_title),
+      MAX_SYLLABUS_TEXT_LENGTH, issues, index, 'syllabus title',
+    );
+    syllabus.version = limitedText(
+      nested.version != null ? nested.version : raw.syllabus_version,
+      MAX_SYLLABUS_TEXT_LENGTH, issues, index, 'syllabus version',
+    );
+    if (Number.isInteger(year) && year >= 1900 && year <= 2200) syllabus.year = year;
+    syllabus.stage = limitedText(
+      nested.stage != null ? nested.stage : raw.stage,
+      MAX_SYLLABUS_TEXT_LENGTH, issues, index, 'stage',
+    );
+    syllabus.course = limitedText(
+      nested.course != null ? nested.course : raw.course,
+      MAX_SYLLABUS_TEXT_LENGTH, issues, index, 'course',
+    );
+    syllabus.source_url = sourceUrl(
+      nested.source_url != null
+        ? nested.source_url
+        : (nested.sourceUrl != null
+          ? nested.sourceUrl
+          : (raw.source_url != null ? raw.source_url : raw.sourceUrl)),
+      issues,
+      index,
+    );
+    Object.keys(syllabus).forEach(key => {
+      if (syllabus[key] === undefined) delete syllabus[key];
     });
-    if (flat.length === 0) return '';
-    const parsed = flat.map(parseOutcome).filter(p => p && (p.code || p.descriptor));
-    if (parsed.length === 0) return '';
+    return Object.keys(syllabus).length ? syllabus : undefined;
+  }
+
+  function fnv1a(value) {
+    let hash = 2166136261;
+    for (let index = 0; index < value.length; index++) {
+      hash ^= value.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function derivedOutcomeId(entry) {
+    if (entry.code) return entry.code;
+    return 'custom-' + fnv1a(cleanWhitespace(entry.descriptor).toLowerCase());
+  }
+
+  function mergeSyllabus(first, second) {
+    if (!first && !second) return undefined;
+    return Object.assign({}, second || {}, first || {});
+  }
+
+  function parseOutcomeEntry(value, issues, index) {
+    if (typeof value === 'string') {
+      const text = stripEntryDecoration(value);
+      if (!text || isNoiseLine(text)) return null;
+      const leading = extractLeadingCode(text);
+      return {
+        code: leading ? leading.code : undefined,
+        descriptor: limitedText(
+          leading ? leading.rest : text,
+          MAX_OUTCOME_DESCRIPTOR_LENGTH,
+          issues,
+          index,
+          'descriptor',
+        ),
+        source: 'legacy',
+      };
+    }
+
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      pushOutcomeIssue(
+        issues,
+        'error',
+        'invalid_entry',
+        'Each outcome must be text or a structured object.',
+        { index: index },
+      );
+      return null;
+    }
+
+    const rawCode = cleanWhitespace(
+      value.code != null
+        ? value.code
+        : (value.outcome_code != null ? value.outcome_code : value.outcomeCode),
+    );
+    const code = rawCode ? normaliseOutcomeCode(rawCode) : undefined;
+    if (rawCode && !code) {
+      pushOutcomeIssue(
+        issues,
+        'error',
+        'invalid_code',
+        'Outcome code “' + rawCode.slice(0, 80) + '” is not a supported NSW-style code.',
+        { index: index },
+      );
+    }
+    const descriptor = limitedText(
+      value.descriptor != null
+        ? value.descriptor
+        : (value.description != null ? value.description : value.text),
+      MAX_OUTCOME_DESCRIPTOR_LENGTH,
+      issues,
+      index,
+      'descriptor',
+    );
+    if (!code && !descriptor) {
+      pushOutcomeIssue(
+        issues,
+        'error',
+        'missing_outcome',
+        'Each outcome needs a valid code, a descriptor, or both.',
+        { index: index },
+      );
+      return null;
+    }
+
+    const rawId = cleanWhitespace(value.id);
+    let id;
+    if (rawId) {
+      if (rawId.length <= MAX_OUTCOME_ID_LENGTH && SAFE_ID_RE.test(rawId)) id = rawId;
+      else {
+        pushOutcomeIssue(
+          issues,
+          'warning',
+          'invalid_id',
+          'Outcome id was invalid and has been replaced with a stable derived id.',
+          { index: index },
+        );
+      }
+    }
+    const storedSource =
+      value.source === 'catalogue' || value.source === 'teacher' || value.source === 'legacy'
+        ? value.source
+        : 'teacher';
+    return {
+      id: id,
+      code: code,
+      descriptor: descriptor,
+      syllabus: normaliseSyllabus(value, issues, index),
+      source: storedSource,
+    };
+  }
+
+  function flattenOutcomeEntries(raw, issues) {
+    if (raw == null || raw === '') return [];
+    const values = Array.isArray(raw) ? raw : [raw];
+    if (!Array.isArray(raw) && typeof raw !== 'string' && (typeof raw !== 'object' || !raw)) {
+      pushOutcomeIssue(
+        issues,
+        'error',
+        'invalid_container',
+        'Outcomes must be an array, a structured outcome, or pasted text.',
+      );
+      return [];
+    }
+    const flattened = [];
+    values.forEach((value, index) => {
+      if (typeof value === 'string') {
+        splitOutcomeText(value).forEach(entry => flattened.push(entry));
+      } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+        flattened.push(value);
+      } else {
+        pushOutcomeIssue(
+          issues,
+          'error',
+          'invalid_entry',
+          'Outcome ' + (index + 1) + ' must be text or a structured object.',
+          { index: index },
+        );
+      }
+    });
+    return flattened;
+  }
+
+  function inferOutcomeCourseFamily(codeValue) {
+    const code = normaliseOutcomeCode(codeValue);
+    if (!code) return null;
+    if (/^(?:MA[A-Z0-9.]*-|MST-)/.test(code)) return 'Mathematics';
+    if (/^EN[A-Z0-9.]*-/.test(code)) return 'English';
+    if (/^SC[A-Z0-9.]*-/.test(code)) return 'Science';
+    if (/^(?:PD[A-Z0-9.]*-|HMS-)/.test(code)) return 'PDHPE';
+    return null;
+  }
+
+  function inferCourseFamily(courseValue) {
+    const course = cleanWhitespace(courseValue).toLowerCase();
+    if (!course) return null;
+    if (/\b(?:pdhpe|health and movement science|community and family studies)\b/.test(course)) return 'PDHPE';
+    if (/\b(?:mathematics|maths)\b/.test(course)) return 'Mathematics';
+    if (/\benglish\b/.test(course)) return 'English';
+    if (/\b(?:science|biology|chemistry|physics|earth and environmental science)\b/.test(course)) return 'Science';
+    if (/\b(?:history|geography|economics|business studies|legal studies)\b/.test(course)) return 'HSIE';
+    if (/\b(?:visual arts|music|drama|dance)\b/.test(course)) return 'Creative Arts';
+    return null;
+  }
+
+  function cleanCatalogueEntry(resolved, expectedCode, issues, index) {
+    if (!resolved || typeof resolved !== 'object' || Array.isArray(resolved)) return null;
+    const code = normaliseOutcomeCode(resolved.code);
+    if (!code || code !== expectedCode) {
+      pushOutcomeIssue(
+        issues,
+        'warning',
+        'catalogue_code_mismatch',
+        'Catalogue result for ' + expectedCode + ' returned a different or invalid code and was ignored.',
+        { index: index },
+      );
+      return null;
+    }
+    const descriptor = cleanWhitespace(resolved.descriptor).slice(0, MAX_OUTCOME_DESCRIPTOR_LENGTH);
+    if (!descriptor) {
+      pushOutcomeIssue(
+        issues,
+        'warning',
+        'catalogue_error',
+        'Catalogue result for ' + expectedCode + ' did not include a descriptor.',
+        { index: index },
+      );
+      return null;
+    }
+    const syllabus = normaliseSyllabus({ syllabus: resolved.syllabus || {} }, issues, index);
+    return {
+      id: cleanWhitespace(resolved.id),
+      code: code,
+      descriptor: descriptor,
+      syllabus: syllabus,
+      courses: Array.isArray(resolved.courses)
+        ? resolved.courses.map(cleanWhitespace).filter(Boolean)
+        : [],
+    };
+  }
+
+  function normaliseCourseName(value) {
+    return cleanWhitespace(value)
+      .toLowerCase()
+      .replace(/^(?:hsc|preliminary|year\s+\d{1,2})\s+/, '');
+  }
+
+  function courseMismatch(expectedCourse, expectedFamily, outcome, resolved, matcher) {
+    const expectedLabel = expectedCourse || expectedFamily || 'the selected course';
+    if (typeof matcher === 'function') {
+      const verdict = matcher({
+        expectedCourse: expectedCourse,
+        expectedFamily: expectedFamily,
+        outcome: outcome,
+        resolved: resolved,
+      });
+      if (typeof verdict === 'boolean') {
+        return verdict ? null : 'Outcome ' + outcome.id + ' does not match ' + expectedLabel + '.';
+      }
+      if (verdict && verdict.matches === false) {
+        return verdict.reason || ('Outcome ' + outcome.id + ' does not match ' + expectedLabel + '.');
+      }
+      if (verdict && verdict.matches === true) return null;
+    }
+
+    if (expectedCourse && resolved && resolved.courses && resolved.courses.length) {
+      const expected = normaliseCourseName(expectedCourse);
+      const matches = resolved.courses.some(course => normaliseCourseName(course) === expected);
+      return matches
+        ? null
+        : 'Outcome ' + outcome.id + ' belongs to ' + resolved.courses.join(', ') + ', not ' + expectedCourse + '.';
+    }
+    const outcomeFamily =
+      inferOutcomeCourseFamily(outcome.code) ||
+      inferCourseFamily(outcome.syllabus && outcome.syllabus.course);
+    if (expectedFamily && outcomeFamily && expectedFamily !== outcomeFamily) {
+      return 'Outcome ' + outcome.id + ' appears to be ' + outcomeFamily +
+        ', but the selected course is ' + expectedLabel + '.';
+    }
+    return null;
+  }
+
+  function normaliseTaskOutcomes(raw, options) {
+    const opts = options || {};
+    const issues = [];
+    const requestedMax = Number.isFinite(opts.maxOutcomes) ? Math.floor(opts.maxOutcomes) : MAX_TASK_OUTCOMES;
+    const maxOutcomes = Math.max(1, Math.min(50, requestedMax));
+    const flattened = flattenOutcomeEntries(raw, issues);
+    const outcomes = [];
+    const seen = new Map();
+    const seenIds = new Map();
+    const resolvedByIndex = new Map();
+    const expectedCourse = cleanWhitespace(opts.expectedCourse);
+    const expectedFamily =
+      opts.expectedCourseFamily != null
+        ? opts.expectedCourseFamily
+        : inferCourseFamily(expectedCourse);
+
+    flattened.forEach((value, index) => {
+      const parsed = parseOutcomeEntry(value, issues, index);
+      if (!parsed) return;
+
+      let resolved = null;
+      if (parsed.code && typeof opts.catalogueResolver === 'function') {
+        try {
+          resolved = cleanCatalogueEntry(
+            opts.catalogueResolver(parsed.code),
+            parsed.code,
+            issues,
+            index,
+          );
+        } catch (_error) {
+          pushOutcomeIssue(
+            issues,
+            'warning',
+            'catalogue_error',
+            'The outcome catalogue could not resolve ' + parsed.code + '.',
+            { index: index },
+          );
+        }
+      }
+      if (resolved) {
+        if (
+          parsed.descriptor &&
+          cleanWhitespace(parsed.descriptor).toLowerCase() !== resolved.descriptor.toLowerCase()
+        ) {
+          pushOutcomeIssue(
+            issues,
+            'warning',
+            'catalogue_descriptor_replaced',
+            'The supplied descriptor for ' + parsed.code + ' was replaced by the catalogue descriptor.',
+            { index: index },
+          );
+        }
+        parsed.id = resolved.id || parsed.id;
+        parsed.descriptor = resolved.descriptor;
+        parsed.syllabus = mergeSyllabus(resolved.syllabus, parsed.syllabus);
+        parsed.source = 'catalogue';
+      }
+
+      let id =
+        parsed.id &&
+        parsed.id.length <= MAX_OUTCOME_ID_LENGTH &&
+        SAFE_ID_RE.test(parsed.id)
+          ? parsed.id
+          : derivedOutcomeId(parsed);
+      const outcome = {
+        id: id,
+        source: parsed.source,
+      };
+      if (parsed.code) outcome.code = parsed.code;
+      if (parsed.descriptor) outcome.descriptor = parsed.descriptor;
+      if (parsed.syllabus) outcome.syllabus = parsed.syllabus;
+
+      const key = outcome.code
+        ? 'code:' + outcome.code
+        : 'descriptor:' + cleanWhitespace(outcome.descriptor).toLowerCase();
+      const existingIndex = seen.get(key);
+      if (existingIndex !== undefined) {
+        const existing = outcomes[existingIndex];
+        pushOutcomeIssue(
+          issues,
+          'warning',
+          'duplicate_outcome',
+          'Duplicate outcome ' + (outcome.code || outcome.id) + ' was merged.',
+          { index: index, outcome_id: existing.id },
+        );
+        if (!existing.descriptor && outcome.descriptor) {
+          existing.descriptor = outcome.descriptor;
+          existing.source = outcome.source;
+        } else if (
+          existing.descriptor &&
+          outcome.descriptor &&
+          cleanWhitespace(existing.descriptor).toLowerCase() !==
+            cleanWhitespace(outcome.descriptor).toLowerCase()
+        ) {
+          pushOutcomeIssue(
+            issues,
+            'warning',
+            'conflicting_descriptor',
+            'Duplicate outcome ' + (outcome.code || outcome.id) +
+              ' had conflicting descriptors; the first was kept.',
+            { index: index, outcome_id: existing.id },
+          );
+        }
+        existing.syllabus = mergeSyllabus(existing.syllabus, outcome.syllabus);
+        if (resolved) resolvedByIndex.set(existingIndex, resolved);
+        return;
+      }
+
+      const idOwner = seenIds.get(id.toLowerCase());
+      if (idOwner && idOwner !== key) {
+        pushOutcomeIssue(
+          issues,
+          'warning',
+          'invalid_id',
+          'Outcome id “' + id + '” was already in use and has been replaced with a stable derived id.',
+          { index: index },
+        );
+        id = derivedOutcomeId(parsed);
+        outcome.id = id;
+      }
+      seen.set(key, outcomes.length);
+      seenIds.set(outcome.id.toLowerCase(), key);
+      outcomes.push(outcome);
+      resolvedByIndex.set(outcomes.length - 1, resolved);
+    });
+
+    let truncated = false;
+    if (outcomes.length > maxOutcomes) {
+      truncated = true;
+      pushOutcomeIssue(
+        issues,
+        'error',
+        'too_many_outcomes',
+        'A task can have at most ' + maxOutcomes + ' outcomes.',
+      );
+      outcomes.splice(maxOutcomes);
+    }
+
+    outcomes.forEach((outcome, index) => {
+      if (outcome.descriptor) return;
+      pushOutcomeIssue(
+        issues,
+        opts.requireDescriptors ? 'error' : 'warning',
+        'descriptor_required',
+        'Outcome ' + (outcome.code || outcome.id) +
+          ' has no descriptor. Do not ask a feedback model to infer meaning from a bare code.',
+        { index: index, outcome_id: outcome.id },
+      );
+    });
+
+    if (expectedCourse || expectedFamily) {
+      outcomes.forEach((outcome, index) => {
+        const mismatch = courseMismatch(
+          expectedCourse,
+          expectedFamily,
+          outcome,
+          resolvedByIndex.get(index) || null,
+          opts.courseMatcher,
+        );
+        if (mismatch) {
+          pushOutcomeIssue(
+            issues,
+            opts.courseMismatchSeverity || 'warning',
+            'course_mismatch',
+            mismatch,
+            { index: index, outcome_id: outcome.id },
+          );
+        }
+      });
+    }
+
+    return {
+      ok: !issues.some(item => item.severity === 'error'),
+      outcomes: outcomes,
+      issues: issues,
+      truncated: truncated,
+    };
+  }
+
+  function validateTaskOutcomes(raw, options) {
+    const opts = Object.assign({}, options || {});
+    if (opts.requireDescriptors == null) opts.requireDescriptors = true;
+    return normaliseTaskOutcomes(raw, opts);
+  }
+
+  function formatOutcomeEntry(outcome) {
+    // A colon is deliberately unambiguous: dash-separated NSW codes can have
+    // several segments, and some descriptors begin with an uppercase acronym.
+    if (outcome.code && outcome.descriptor) return outcome.code + ': ' + outcome.descriptor;
+    return outcome.code || outcome.descriptor || '';
+  }
+
+  function normaliseOutcomesInput(raw) {
+    return normaliseTaskOutcomes(raw).outcomes.map(formatOutcomeEntry);
+  }
+
+  function taskOutcomesToArray(raw, options) {
+    return normaliseTaskOutcomes(raw, options).outcomes.map(outcome =>
+      JSON.parse(JSON.stringify(outcome)),
+    );
+  }
+
+  function serialiseTaskOutcomes(raw, options) {
+    return JSON.stringify(taskOutcomesToArray(raw, options));
+  }
+
+  function deserialiseTaskOutcomes(raw, options) {
+    if (typeof raw !== 'string') return normaliseTaskOutcomes(raw, options);
+    try {
+      return normaliseTaskOutcomes(JSON.parse(raw), options);
+    } catch (_error) {
+      return normaliseTaskOutcomes(raw, options);
+    }
+  }
+
+  function roundTripTaskOutcomes(raw, options) {
+    return deserialiseTaskOutcomes(serialiseTaskOutcomes(raw, options), options).outcomes;
+  }
+
+  function formatTaskOutcomesForTextarea(raw, options) {
+    return normaliseTaskOutcomes(raw, options).outcomes.map(formatOutcomeEntry).join('\n');
+  }
+
+  function defaultEscape(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function syllabusLabel(syllabus) {
+    if (!syllabus) return '';
+    const title = syllabus.title || syllabus.id || syllabus.course || '';
+    const version = syllabus.version || (syllabus.year ? String(syllabus.year) : '');
+    const stage = syllabus.stage ? 'Stage ' + syllabus.stage : '';
+    return [title, version, stage].filter(Boolean).join(' · ');
+  }
+
+  function renderTaskOutcomes(outcomes, escapeFn, options) {
+    const escape = typeof escapeFn === 'function' ? escapeFn : defaultEscape;
+    const opts = Object.assign({}, options || {}, { requireDescriptors: false });
+    const parsed = normaliseTaskOutcomes(outcomes, opts).outcomes;
+    if (!parsed.length) return '';
     let html = '<div class="outcome-grid">';
-    parsed.forEach(p => {
+    parsed.forEach(outcome => {
       html += '<div class="outcome-row">';
-      if (p.code) {
-        html += '<span class="outcome-code">' + escapeFn(p.code) + '</span>';
+      if (outcome.code) {
+        html += '<span class="outcome-code">' + escape(outcome.code) + '</span>';
       } else {
         html += '<span class="outcome-code outcome-code-empty">—</span>';
       }
-      html += '<span class="outcome-desc">' + escapeFn(p.descriptor || '') + '</span>';
+      html += '<span class="outcome-desc' +
+        (outcome.descriptor ? '' : ' outcome-desc-missing') + '">' +
+        escape(
+          outcome.descriptor ||
+          'Descriptor required before this outcome can guide feedback.',
+        );
+      const meta = syllabusLabel(outcome.syllabus);
+      if (meta) {
+        html += ' <small class="outcome-meta">(' + escape(meta) + ')</small>';
+      }
+      if (outcome.syllabus && outcome.syllabus.source_url) {
+        html += ' <a class="outcome-source" href="' +
+          escape(outcome.syllabus.source_url) +
+          '" target="_blank" rel="noopener noreferrer">Syllabus source</a>';
+      }
+      html += '</span>';
       html += '</div>';
     });
     html += '</div>';
@@ -265,4 +905,25 @@
   window.renderTaskDescription = renderTaskDescription;
   window.renderTaskOutcomes = renderTaskOutcomes;
   window.normaliseOutcomesInput = normaliseOutcomesInput;
+  window.normaliseTaskOutcomes = normaliseTaskOutcomes;
+  window.validateTaskOutcomes = validateTaskOutcomes;
+  window.serialiseTaskOutcomes = serialiseTaskOutcomes;
+  window.deserialiseTaskOutcomes = deserialiseTaskOutcomes;
+  window.formatTaskOutcomesForTextarea = formatTaskOutcomesForTextarea;
+  window.TaskOutcomes = {
+    MAX_TASK_OUTCOMES: MAX_TASK_OUTCOMES,
+    normaliseOutcomeCode: normaliseOutcomeCode,
+    isOutcomeCode: isOutcomeCode,
+    splitText: splitOutcomeText,
+    normalise: normaliseTaskOutcomes,
+    validate: validateTaskOutcomes,
+    toArray: taskOutcomesToArray,
+    serialise: serialiseTaskOutcomes,
+    deserialise: deserialiseTaskOutcomes,
+    roundTrip: roundTripTaskOutcomes,
+    formatForTextarea: formatTaskOutcomesForTextarea,
+    render: renderTaskOutcomes,
+    inferCourseFamily: inferCourseFamily,
+    inferOutcomeCourseFamily: inferOutcomeCourseFamily,
+  };
 })();

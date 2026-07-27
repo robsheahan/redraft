@@ -24,24 +24,22 @@ import { withHandler } from '../lib/with-handler.js';
 import { buildWrittenTaskDescription } from '../lib/feedback-context.js';
 import { generateGoldWrittenFeedback } from '../lib/feedback-quality.js';
 import { addStableCriterionIds, formatStructuredRubricForFeedback } from '../lib/feedback-criteria.js';
-
-const OWN_TASK_RESPONSE_FORMATS = new Set([
-  'Short written response',
-  'Extended written response',
-  'Analytical essay',
-  'Comparative response',
-  'Source or stimulus analysis',
-  'Report or proposal',
-  'Practical or scientific report',
-  'Case-study response',
-  'Imaginative or discursive composition',
-  'Reflection or rationale',
-  'Audience-specific composition',
-  'Design or project evaluation',
-  'Language composition',
-  'VET evidence response',
-  'Mixed written responses',
-]);
+import {
+  compileFeedbackGuidance,
+  type FeedbackGuidanceInput,
+} from '../lib/feedback-guidance.js';
+import { buildFeedbackOutcomeContext } from '../lib/feedback-outcome-context.js';
+import {
+  buildFeedbackTraceEnvelope,
+  extractTeacherTrace,
+} from '../lib/feedback-trace.js';
+import {
+  buildTaskContextSnapshot,
+  taskContextPublicMeta,
+  type TaskContextSnapshot,
+} from '../lib/task-context.js';
+import { generateInsightsSignals } from '../lib/insights-signals-feedback.js';
+import { resolveGuidanceIndependentSkillAssessment } from '../lib/guidance-independent-skills.js';
 
 type StoredFeedbackTaskRoute = {
   task_mode?: unknown;
@@ -124,7 +122,12 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
   // Resubmission handling: cap at 3 drafts per student per task
   const MAX_DRAFTS = 3;
   let draftVersion = 1;
-  let priorDrafts: Array<{ draft_text: string; feedback: any; draft_version: number }> = [];
+  let priorDrafts: Array<{
+    draft_text: string;
+    feedback: any;
+    draft_version: number;
+    task_context?: TaskContextSnapshot | null;
+  }> = [];
 
   // If a task_id was provided, load task + verify access + pull server-side fields
   let resolvedTask: any = null;
@@ -137,6 +140,8 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
   let resolvedOutcomes = outcomes || [];
   let resolvedTitle = task_title || null;
   let resolvedTotalMarks = req.body?.total_marks ?? null;
+  let resolvedFeedbackGuidance: FeedbackGuidanceInput = notes || null;
+  let taskContext: TaskContextSnapshot | null = null;
 
   // Daily "distinct tasks started today" count for the per-day caps. Counts the
   // distinct tasks (teacher task_id or own_task_id) this student STARTED — i.e.
@@ -183,13 +188,15 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
     resolvedTitle = task.title || null;
     resolvedTotalMarks = task.total_marks ?? null;
     teacherNotes = task.notes || null;
+    resolvedFeedbackGuidance = task.feedback_guidance ?? task.notes ?? null;
+    taskContext = buildTaskContextSnapshot(task as any);
 
     // Fail closed: if we can't read the prior drafts we can't enforce the
     // 3-draft cap or the daily distinct-task cap — return 500 BEFORE spending
     // an Anthropic call rather than skipping the caps.
     const { data: priorSubs, error: priorErr } = await supabase
       .from('submissions')
-      .select('draft_text, feedback, draft_version')
+      .select('draft_text, feedback, draft_version, task_context')
       .eq('student_id', user.id)
       .eq('task_id', task_id)
       .order('draft_version', { ascending: true });
@@ -228,12 +235,10 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
       return res.status(400).json({ error: 'Choose a recognised course from the course list.' });
     }
     resolvedCourse = canonicalOwnTaskCourse.name;
-    if (
-      !String(resolvedTaskType || '').trim()
-      || !OWN_TASK_RESPONSE_FORMATS.has(String(resolvedTaskType))
-    ) {
-      return res.status(400).json({ error: 'Choose a valid response format for your task.' });
-    }
+    // Own-task authors no longer have to classify the expected response format.
+    // buildWrittenTaskDescription infers a cautious hint from the actual
+    // question and mark allocation, explicitly subordinate to the task wording.
+    resolvedTaskType = null;
     resolvedTitle = own_task_title;
 
     // Drafts of this own task share a stable own_task_id, so the same 3-draft
@@ -265,6 +270,13 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
     }
   }
 
+  const priorDraftsForPrompt = taskContext
+    ? priorDrafts.filter((submission) => {
+        const captured = submission.task_context;
+        if (captured?.context_hash) return captured.context_hash === taskContext!.context_hash;
+        return taskContext!.task_version === 1;
+      })
+    : priorDrafts;
 
   // Reject an unchanged resubmission before consuming a rate-limit entry or
   // making model calls. Normalise line endings and outer whitespace because
@@ -300,12 +312,6 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
     if (teacherNotes) teacherNotes = capLen(teacherNotes, 2000);
     if (resolvedCourse) resolvedCourse = sanitizeLabel(resolvedCourse, 80);
     if (resolvedTitle) resolvedTitle = capLen(resolvedTitle, 200);
-    if (resolvedTaskType) {
-      resolvedTaskType = capLen(String(resolvedTaskType), 100);
-      if (!OWN_TASK_RESPONSE_FORMATS.has(resolvedTaskType)) {
-        return res.status(400).json({ error: 'Choose a valid response format for your task.' });
-      }
-    }
     if (resolvedTotalMarks !== null && resolvedTotalMarks !== undefined && resolvedTotalMarks !== '') {
       const marks = Number(resolvedTotalMarks);
       if (!Number.isFinite(marks) || marks <= 0 || marks > 1000) {
@@ -381,9 +387,18 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
     || criteriaForModel.length > 0
   );
 
-  const outcomesList = (resolvedOutcomes || []).map((o: any) =>
-    typeof o === 'string' ? o : o.code || ''
-  );
+  const outcomeContext = buildFeedbackOutcomeContext(resolvedOutcomes);
+  const outcomesList = outcomeContext.lines;
+  const feedbackGuidanceForModel = isOwnTaskSubmission
+    ? null
+    : resolvedFeedbackGuidance;
+  const compiledGuidance = compileFeedbackGuidance(feedbackGuidanceForModel, {
+    sources: {
+      taskSource: taskDescription,
+      criteriaSource: criteriaTextForModel,
+      draft: draftStr,
+    },
+  });
 
   const discipline = resolvedCourse ? getDisciplineForCourse(resolvedCourse as string) : null;
   const gradYear = (user?.user_metadata as any)?.graduation_year;
@@ -411,9 +426,10 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
     criteria: criteriaForModel,
     criteriaText: criteriaTextForModel || undefined,
     studentText: draft,
-    teacherNotes: teacherNotes || undefined,
+    teacherNotes: isOwnTaskSubmission ? (teacherNotes || undefined) : undefined,
+    feedbackGuidance: feedbackGuidanceForModel,
     taskType: resolvedTaskType || undefined,
-    priorDrafts: priorDrafts.length > 0 ? priorDrafts : undefined,
+    priorDrafts: priorDraftsForPrompt.length > 0 ? priorDraftsForPrompt : undefined,
     draftVersion,
     readiness,
     untrusted: isOwnTaskSubmission,
@@ -437,14 +453,17 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
         user: userPrompt,
         label: 'feedback:holistic',
         draft: draftStr,
-        hiddenText: [hideCriteriaFromStudent ? rawCriteriaText : null, teacherNotes]
+        hiddenText: [hideCriteriaFromStudent ? rawCriteriaText : null, compiledGuidance.hiddenText]
           .filter(Boolean)
           .join('\n'),
         criteriaExpected: hasVisibleCriteria,
         taskSource: taskDescription,
         criteriaSource: criteriaTextForModel,
+        outcomesSource: outcomeContext.text,
+        expectedOutcomeIds: outcomeContext.traceIds,
+        feedbackGuidance: feedbackGuidanceForModel,
         expectedCriterionIds: stableCriteria?.ids || [],
-        isRevision: priorDrafts.length > 0,
+        isRevision: priorDraftsForPrompt.length > 0,
         allowFallback: true,
       });
     } catch (reason: any) {
@@ -455,7 +474,18 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
       });
     }
 
-    const initialFeedback = generated.value;
+    const extractedTrace = extractTeacherTrace(generated.value as Record<string, any>, {
+      guidanceIds: compiledGuidance.guidanceIds,
+      outcomeIds: outcomeContext.traceIds,
+      draft: draftStr,
+    });
+    const initialFeedback = extractedTrace.studentValue as any;
+    const feedbackTrace = buildFeedbackTraceEnvelope({
+      trace: extractedTrace.trace,
+      guidanceHash: compiledGuidance.hash,
+      guidanceReferences: compiledGuidance.traceItems,
+      outcomeReferences: outcomeContext.references,
+    });
     const holisticImprovements = inlinePlanTextsFromFeedback(initialFeedback);
     const inlineResult = await generateInlineSuggestions(client, {
         taskDescription,
@@ -490,8 +520,40 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
     );
 
     // Pull the skill read out of the holistic output — it's captured for the
-    // skill database, never shown to the student.
-    const { skill_assessment: skillAssessment, ...holisticFields } = initialFeedback;
+    // skill database, never shown to the student. When teacher guidance was in
+    // the holistic prompt, replace that coupled read with a separate,
+    // guidance-free pass. A failed clean pass stores no rating; it must never
+    // fall back to the guidance-exposed assessment.
+    const {
+      skill_assessment: coupledSkillAssessment,
+      ...holisticFields
+    } = initialFeedback;
+    const skillAssessment = await resolveGuidanceIndependentSkillAssessment({
+      guidance: feedbackGuidanceForModel,
+      coupledAssessment: coupledSkillAssessment,
+      generateIndependent: async () => {
+        const cleanSignals = await generateInsightsSignals({
+          course: resolvedCourse as string || null,
+          question: [
+            taskDescription,
+            criteriaTextForModel
+              ? `Visible marking criteria:\n${criteriaTextForModel}`
+              : '',
+          ].filter(Boolean).join('\n\n'),
+          draft: draftStr,
+          family: 'writing',
+          outcomes: outcomeContext.text,
+        });
+        return cleanSignals.skill_assessment;
+      },
+      onIndependentError: (error) => {
+        captureError(error, {
+          stage: 'skill-assessment-independent-writing',
+          task_id,
+          user_id: user?.id,
+        });
+      },
+    });
 
     const feedback = {
       ...holisticFields,
@@ -507,6 +569,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
         fallback_from: generated.providerResult.fallback_from || null,
         task_type: resolvedTaskType || null,
         total_marks: resolvedTotalMarks || null,
+        task_version: taskContext?.task_version || null,
       },
     };
 
@@ -522,6 +585,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
         task_id: task_id || null,
         draftVersion,
         maxDrafts: MAX_DRAFTS,
+        taskContext: taskContextPublicMeta(taskContext),
       },
     };
 
@@ -544,6 +608,8 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
         course: resolvedCourse || null,
         draft_text: draft,
         feedback,
+        task_context: taskContext,
+        feedback_trace: task_id ? feedbackTrace : null,
         skill_assessment: Array.isArray(skillAssessment) ? skillAssessment : null,
         draft_version: draftVersion,
         keystroke_count: typeof keystroke_count === 'number' ? keystroke_count : null,
@@ -562,7 +628,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
         console.warn('[generate-feedback] duplicate draft insert ignored (idempotent)', { task_id, user_id: user.id, draftVersion });
         let winnerQuery = supabase
           .from('submissions')
-          .select('feedback, draft_text, question, course, draft_version, submitted_for_marking, own_task_title')
+          .select('feedback, draft_text, question, course, draft_version, submitted_for_marking, own_task_title, task_context')
           .eq('student_id', user.id)
           .eq('draft_version', draftVersion);
         winnerQuery = task_id
@@ -602,6 +668,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-feedback' }, as
             taskVerb: persistedTaskVerbs[0] || null,
             taskVerbs: persistedTaskVerbs,
             draftVersion: Number(persistedWinner.draft_version) || draftVersion,
+            taskContext: taskContextPublicMeta(persistedWinner.task_context),
           },
         });
       }

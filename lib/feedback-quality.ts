@@ -14,6 +14,12 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { callTool, type ToolCallResult } from './anthropic-tool-call.js';
 import { HOLISTIC_FEEDBACK_TOOL, SHORT_ANSWER_FEEDBACK_TOOL } from './feedback-tools.js';
 import { stableCriterionRequirements } from './feedback-criteria.js';
+import {
+  compileFeedbackGuidance,
+  scopeFeedbackGuidance,
+  type FeedbackGuidanceInput,
+  type FeedbackGuidanceTarget,
+} from './feedback-guidance.js';
 
 export type AlignmentStatus = 'met' | 'partly_met' | 'not_yet' | 'not_assessable';
 export type FeedbackAnchorKind = 'quote' | 'missing_requirement' | 'whole_response';
@@ -69,6 +75,16 @@ export interface GoldWrittenFeedback {
   };
   submission_check: string;
   skill_assessment?: unknown[];
+  /** Teacher-only provenance; never rendered as student feedback. */
+  teacher_trace?: {
+    guidance?: Array<{
+      guidance_id?: string;
+      status?: 'applied' | 'not_observed' | 'ignored_conflict' | 'out_of_scope';
+      action_id?: string;
+      reason?: string;
+    }>;
+    outcomes?: unknown[];
+  };
 }
 
 export interface FeedbackQualityContext {
@@ -79,6 +95,13 @@ export interface FeedbackQualityContext {
   /** Visible task and criteria sources used to reject invented requirements. */
   taskSource?: string | null;
   criteriaSource?: string | null;
+  /** Bounded curriculum context only; deliberately never a requirement source. */
+  outcomesSource?: string | null;
+  /** Prompt-local O# ids whose supplied descriptors can support an audit trace. */
+  expectedOutcomeIds?: string[];
+  /** Structured teacher guidance; deliberately never a requirement source. */
+  feedbackGuidance?: FeedbackGuidanceInput;
+  guidanceScope?: FeedbackGuidanceTarget;
   expectedCriterionIds?: string[];
   maxActions?: number;
   /** Maximum model-authored words shown to the student, excluding copied evidence/task text. */
@@ -440,6 +463,30 @@ function validAlignmentStatus(value: unknown): value is AlignmentStatus {
   return value === 'met' || value === 'partly_met' || value === 'not_yet' || value === 'not_assessable';
 }
 
+/**
+ * The complete authority for student requirements. Outcomes and teacher
+ * guidance are intentionally absent: they can add context or focus, but cannot
+ * turn an unstated expectation into a missing requirement.
+ */
+export function visibleFeedbackRequirementSource(
+  context: Pick<FeedbackQualityContext, 'taskSource' | 'criteriaSource'>,
+): string {
+  return [context.taskSource, context.criteriaSource]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function skillAssessmentAuthoredText(value: GoldWrittenFeedback): string {
+  if (!Array.isArray(value.skill_assessment)) return '';
+  return value.skill_assessment
+    .map((raw) => {
+      const item = asRecord(raw);
+      return item ? clean(item.note) : '';
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
 /** Deep semantic/grounding validation performed before feedback is persisted. */
 export function validateGoldWrittenFeedback(
   raw: unknown,
@@ -448,8 +495,28 @@ export function validateGoldWrittenFeedback(
   const errors: string[] = [];
   const value = asRecord(raw) as GoldWrittenFeedback | null;
   if (!value) return { ok: false, errors: ['Output is not an object.'] };
-  const visibleRequirementSource = [context.taskSource, context.criteriaSource]
-    .filter(Boolean)
+  const visibleRequirementSource = visibleFeedbackRequirementSource(context);
+  const scopedGuidance = scopeFeedbackGuidance(
+    context.feedbackGuidance,
+    context.guidanceScope,
+  );
+  const compiledGuidance = compileFeedbackGuidance(
+    context.feedbackGuidance,
+    {
+      target: context.guidanceScope,
+      sources: {
+        taskSource: context.taskSource,
+        criteriaSource: context.criteriaSource,
+        draft: context.draft,
+      },
+    },
+  );
+  const allGuidanceText = [
+    ...scopedGuidance.guidance.safe_to_mention.map((item) => item.text),
+    ...scopedGuidance.guidance.private_anchors.map((item) => item.text),
+  ].join('\n');
+  const privateGuidanceText = scopedGuidance.guidance.private_anchors
+    .map((item) => item.text)
     .join('\n');
   const checkStudentTextQuality = (
     label: string,
@@ -742,10 +809,123 @@ export function validateGoldWrittenFeedback(
     errors.push(`Student-facing feedback ${issue}.`);
   }
 
-  if (context.hiddenText && context.hiddenText.trim()) {
+  const expectedOutcomeIds = new Set(
+    (context.expectedOutcomeIds || [])
+      .map((id) => clean(id).toUpperCase())
+      .filter(Boolean),
+  );
+  const traceRequired = compiledGuidance.guidanceIds.length > 0 || expectedOutcomeIds.size > 0;
+  if (value.teacher_trace === undefined && traceRequired) {
+    errors.push('teacher_trace is required when teacher guidance or resolved syllabus outcomes are supplied.');
+  }
+  if (value.teacher_trace !== undefined) {
+    const trace = asRecord(value.teacher_trace);
+    if (!trace || !Array.isArray(trace.guidance)) {
+      errors.push('teacher_trace.guidance must be an array of teacher-only G# records.');
+    } else {
+      const allowed = new Set(compiledGuidance.guidanceIds);
+      const applied = new Set(compiledGuidance.appliedItemIds);
+      const outOfScope = new Set(compiledGuidance.outOfScopeGuidanceIds);
+      const ignoredDirectives = new Set(
+        compiledGuidance.ignoredAuthorityDirectiveIds,
+      );
+      const seen = new Set<string>();
+      const traceText: string[] = [];
+      for (const rawTrace of trace.guidance) {
+        const item = asRecord(rawTrace);
+        if (!item) {
+          errors.push('teacher_trace.guidance contains a malformed record.');
+          continue;
+        }
+        const id = clean(item.guidance_id).toUpperCase();
+        const status = clean(item.status);
+        if (!/^G[1-9]\d*$/.test(id) || !allowed.has(id)) {
+          errors.push(`teacher_trace.guidance contains unknown id ${id || '(blank)'}.`);
+        } else if (seen.has(id)) {
+          errors.push(`teacher_trace.guidance repeats ${id}.`);
+        }
+        if (!['applied', 'not_observed', 'ignored_conflict', 'out_of_scope'].includes(status)) {
+          errors.push(`teacher_trace.guidance has an invalid status for ${id || '(blank)'}.`);
+        } else if (outOfScope.has(id) && status !== 'out_of_scope') {
+          errors.push(`teacher_trace.guidance must mark ${id} as out_of_scope.`);
+        } else if (!outOfScope.has(id) && status === 'out_of_scope') {
+          errors.push(`teacher_trace.guidance incorrectly marks in-scope ${id} as out_of_scope.`);
+        } else if (ignoredDirectives.has(id) && status !== 'ignored_conflict') {
+          errors.push(`teacher_trace.guidance must mark prohibited directive ${id} as ignored_conflict.`);
+        } else if (status === 'applied' && !applied.has(id)) {
+          errors.push(`teacher_trace.guidance cannot mark unavailable ${id} as applied.`);
+        }
+        const actionId = clean(item.action_id).toUpperCase();
+        if (actionId && !/^A[1-3]$/.test(actionId)) {
+          errors.push(`teacher_trace.guidance has an invalid action_id for ${id || '(blank)'}.`);
+        } else if (actionId && !actionIds.has(actionId)) {
+          errors.push(`teacher_trace.guidance references missing revision action ${actionId}.`);
+        }
+        const reason = clean(item.reason);
+        if (reason) traceText.push(reason);
+        if (id) seen.add(id);
+      }
+      for (const id of allowed) {
+        if (!seen.has(id)) errors.push(`teacher_trace.guidance is missing ${id}.`);
+      }
+      if (traceText.length && privateGuidanceText) {
+        const overlap = hiddenOverlap(
+          traceText.join('\n'),
+          privateGuidanceText,
+          visibleRequirementSource,
+        );
+        if (overlap) errors.push('teacher_trace must not copy private guidance text.');
+      }
+    }
+    if (!trace || !Array.isArray(trace.outcomes)) {
+      errors.push('teacher_trace.outcomes must be an array of teacher-only O# records.');
+    } else {
+      const seen = new Set<string>();
+      for (const rawTrace of trace.outcomes) {
+        const item = asRecord(rawTrace);
+        if (!item) {
+          errors.push('teacher_trace.outcomes contains a malformed record.');
+          continue;
+        }
+        const id = clean(item.outcome_id).toUpperCase();
+        const taskRelevance = clean(item.task_relevance);
+        const status = clean(item.status);
+        if (!/^O[1-9]\d*$/.test(id) || !expectedOutcomeIds.has(id)) {
+          errors.push(`teacher_trace.outcomes contains unknown id ${id || '(blank)'}.`);
+        } else if (seen.has(id)) {
+          errors.push(`teacher_trace.outcomes repeats ${id}.`);
+        }
+        if (!['direct', 'partial', 'not_operationalised'].includes(taskRelevance)) {
+          errors.push(`teacher_trace.outcomes has invalid task_relevance for ${id || '(blank)'}.`);
+        }
+        if (!['met', 'partly_met', 'not_yet', 'not_assessable'].includes(status)) {
+          errors.push(`teacher_trace.outcomes has an invalid status for ${id || '(blank)'}.`);
+        }
+        if (taskRelevance === 'not_operationalised' && status !== 'not_assessable') {
+          errors.push(`teacher_trace.outcomes must mark non-operationalised ${id || '(blank)'} as not_assessable.`);
+        }
+        const quote = clean(item.evidence_quote);
+        if (quote && !context.draft.includes(quote)) {
+          errors.push(`teacher_trace.outcomes evidence for ${id || '(blank)'} must be copied exactly from the draft.`);
+        }
+        if ((status === 'met' || status === 'partly_met') && !quote) {
+          errors.push(`teacher_trace.outcomes needs exact evidence for ${id || '(blank)'} when status is ${status}.`);
+        }
+        if (id) seen.add(id);
+      }
+      for (const id of expectedOutcomeIds) {
+        if (!seen.has(id)) errors.push(`teacher_trace.outcomes is missing ${id}.`);
+      }
+    }
+  }
+
+  const hiddenText = [context.hiddenText, privateGuidanceText]
+    .filter(Boolean)
+    .join('\n');
+  if (hiddenText.trim()) {
     const overlap = hiddenOverlap(
       authoredText,
-      context.hiddenText,
+      hiddenText,
       [
         context.draft,
         context.taskSource,
@@ -754,6 +934,24 @@ export function validateGoldWrittenFeedback(
     );
     // Never replay the private phrase into the repair prompt.
     if (overlap) errors.push('Student-facing feedback overlaps teacher-only text.');
+  }
+
+  // Skill levels are a separate developmental observation. Guidance may focus
+  // the feedback plan, but it is not evidence for a skill note or rating.
+  const skillText = skillAssessmentAuthoredText(value);
+  if (skillText && allGuidanceText) {
+    const overlap = hiddenOverlap(
+      skillText,
+      allGuidanceText,
+      [
+        context.draft,
+        context.taskSource,
+        context.criteriaSource,
+      ].filter(Boolean).join('\n'),
+    );
+    if (overlap) {
+      errors.push('skill_assessment must be independent of teacher feedback guidance.');
+    }
   }
 
   return { ok: errors.length === 0, errors };
@@ -877,6 +1075,10 @@ export interface GenerateGoldShortFeedbackOptions {
   hiddenText?: string | null;
   taskSource?: string | null;
   criteriaSource?: string | null;
+  outcomesSource?: string | null;
+  expectedOutcomeIds?: string[];
+  feedbackGuidance?: FeedbackGuidanceInput;
+  guidanceScope?: FeedbackGuidanceTarget;
   expectedCriterionIds?: string[];
   criteriaExpected?: boolean;
   maxActions: number;
@@ -906,6 +1108,10 @@ export async function generateGoldShortFeedback(
     isRevision: opts.isRevision,
     taskSource: opts.taskSource,
     criteriaSource: opts.criteriaSource,
+    outcomesSource: opts.outcomesSource,
+    expectedOutcomeIds: opts.expectedOutcomeIds,
+    feedbackGuidance: opts.feedbackGuidance,
+    guidanceScope: opts.guidanceScope,
     expectedCriterionIds: opts.expectedCriterionIds,
   };
   let user = opts.user;
@@ -974,6 +1180,10 @@ export interface GenerateGoldWrittenFeedbackOptions {
   criteriaExpected?: boolean;
   taskSource?: string | null;
   criteriaSource?: string | null;
+  outcomesSource?: string | null;
+  expectedOutcomeIds?: string[];
+  feedbackGuidance?: FeedbackGuidanceInput;
+  guidanceScope?: FeedbackGuidanceTarget;
   expectedCriterionIds?: string[];
   maxAuthoredWords?: number;
   isRevision?: boolean;
@@ -1002,6 +1212,10 @@ export async function generateGoldWrittenFeedback(
     isRevision: opts.isRevision,
     taskSource: opts.taskSource,
     criteriaSource: opts.criteriaSource,
+    outcomesSource: opts.outcomesSource,
+    expectedOutcomeIds: opts.expectedOutcomeIds,
+    feedbackGuidance: opts.feedbackGuidance,
+    guidanceScope: opts.guidanceScope,
     expectedCriterionIds: opts.expectedCriterionIds,
     maxAuthoredWords: opts.maxAuthoredWords,
   };

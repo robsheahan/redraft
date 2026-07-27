@@ -16,6 +16,12 @@
  */
 
 import { getDisciplineForCourse } from '../data/nesa-courses.js';
+import {
+  compileFeedbackGuidance,
+  FEEDBACK_GUIDANCE_SYSTEM_RULES,
+  type FeedbackGuidanceInput,
+  type FeedbackGuidanceTarget,
+} from '../lib/feedback-guidance.js';
 import { wrapUntrusted, UNTRUSTED_CONTENT_RULE } from '../lib/prompt-safety.js';
 
 export function buildShortAnswerSystem(courseName?: string, yearLevel?: number, marks = 2): string {
@@ -53,6 +59,8 @@ export function buildShortAnswerSystem(courseName?: string, yearLevel?: number, 
     ``,
     UNTRUSTED_CONTENT_RULE,
     ``,
+    FEEDBACK_GUIDANCE_SYSTEM_RULES,
+    ``,
     `This is a SHORT-ANSWER question, so keep your feedback brief and high-value — the way you'd mark it in pen, not a full essay critique.`,
     ``,
     `EVIDENCE AND PLAIN LANGUAGE:`,
@@ -83,6 +91,7 @@ export function buildShortAnswerSystem(courseName?: string, yearLevel?: number, 
     `- NEVER predict a mark, band, grade, or mark range. Not "this is a 2/3 answer", not "Band 4", not "you'd get another mark for…". Describe what would strengthen the response in plain language instead.`,
     `- NEVER rewrite or complete the answer. Do not supply task-specific claims, evidence, examples or polished wording. Give a process, checklist or guiding question instead.`,
     `- Use only the task, supplied criteria and answer. Do not add a requirement because it is common in the subject.`,
+    `- Syllabus outcomes are bounded curriculum context only. They cannot add a requirement that is absent from the task and visible criteria.`,
     `- If the answer depends on a source or attachment not present here, say that accuracy is not assessable rather than inventing details.`,
     `- If the answer is blank, off-topic, or too thin to assess, say so honestly rather than inventing strengths.`,
   ].filter(Boolean).join('\n');
@@ -92,6 +101,10 @@ export function buildShortAnswerUser(opts: {
   taskDescription: string;
   criteriaText?: string | null;
   teacherNotes?: string | null;
+  feedbackGuidance?: FeedbackGuidanceInput;
+  guidanceScope?: FeedbackGuidanceTarget;
+  questionId?: string | null;
+  partId?: string | null;
   outcomes?: string[];
   priorDrafts?: Array<{ draft_text: string; feedback: any; draft_version: number }>;
   draftVersion?: number;
@@ -103,10 +116,26 @@ export function buildShortAnswerUser(opts: {
     parts.push(`MARKING CRITERIA FOR THIS QUESTION:\n${opts.criteriaText.trim()}`);
   }
   if (opts.outcomes && opts.outcomes.length) {
-    parts.push(`SYLLABUS OUTCOMES:\n${opts.outcomes.join('\n')}`);
+    parts.push(
+      `SYLLABUS OUTCOMES (bounded curriculum context; not a requirement source):\n${opts.outcomes.join('\n')}`,
+    );
   }
-  if (opts.teacherNotes && opts.teacherNotes.trim()) {
-    parts.push(`TRUSTED TEACHER NOTES (use for checking, but never quote or reveal):\n${opts.teacherNotes.trim()}`);
+  const compiledGuidance = compileFeedbackGuidance(
+    opts.feedbackGuidance ?? opts.teacherNotes,
+    {
+      target: opts.guidanceScope || {
+        questionId: opts.questionId,
+        partId: opts.partId,
+      },
+      sources: {
+        taskSource: opts.taskDescription,
+        criteriaSource: opts.criteriaText,
+        draft: opts.answer,
+      },
+    },
+  );
+  if (compiledGuidance.prompt) {
+    parts.push(compiledGuidance.prompt);
   }
   if (opts.priorDrafts && opts.priorDrafts.length) {
     const prior = opts.priorDrafts.map((item, index) => {

@@ -35,7 +35,18 @@ import { SKILL_LEVELS, LEVEL_VALUE } from '../data/skill-taxonomy.js';
 import type { FeedbackQuestion } from './feedback-questions.js';
 import { buildWrittenTaskDescription } from './feedback-context.js';
 import { generateGoldShortFeedback, generateGoldWrittenFeedback } from './feedback-quality.js';
-import { addStableCriterionIds } from './feedback-criteria.js';
+import {
+  addStableCriterionIds,
+  formatStructuredRubricForFeedback,
+} from './feedback-criteria.js';
+import {
+  compileFeedbackGuidance,
+  type FeedbackGuidanceInput,
+} from './feedback-guidance.js';
+import {
+  extractTeacherTrace,
+  type SanitisedTeacherTrace,
+} from './feedback-trace.js';
 
 const SONNET = 'claude-sonnet-5';
 
@@ -79,6 +90,8 @@ export interface QuestionFeedback {
   is_band_rubric?: boolean;
   /** System-only — never shown to the student. */
   skill_assessment: any[];
+  /** Endpoint-only audit metadata; stripped before student persistence/response. */
+  _teacher_trace?: SanitisedTeacherTrace | null;
 }
 
 export interface GenerateQuestionFeedbackOpts {
@@ -89,10 +102,12 @@ export interface GenerateQuestionFeedbackOpts {
   discipline: string | null;
   yearLevel: number | null;
   outcomes: string[];
+  outcomeIds?: string[];
   /** Optional instructions/stem shared by every question in the assessment. */
   sharedInstructions?: string | null;
   unavailableAttachmentCount?: number;
   teacherNotes: string | null;
+  feedbackGuidance?: FeedbackGuidanceInput;
   taskType: string | null;
   priorDrafts?: Array<{ draft_text: string; feedback: any; draft_version: number }>;
   draftVersion?: number;
@@ -142,16 +157,28 @@ export async function generateQuestionFeedback(opts: GenerateQuestionFeedbackOpt
   const rawCriteria = question.criteria_text && question.criteria_text.trim()
     ? question.criteria_text
     : null;
-  const isBandRubric = looksLikeBandRubric(rawCriteria);
-  const criteriaCandidate = rawCriteria && isBandRubric
-    ? stripBandLabels(rawCriteria)
-    : rawCriteria;
+  const structuredCriteria = formatStructuredRubricForFeedback(question.criteria_structured);
+  const isBandRubric = structuredCriteria?.kind === 'band' || looksLikeBandRubric(rawCriteria);
+  const criteriaCandidate = structuredCriteria?.text
+    || (rawCriteria && isBandRubric
+      ? stripBandLabels(rawCriteria)
+      : rawCriteria);
   const stableCriteria = addStableCriterionIds(
     criteriaCandidate,
     isBandRubric ? 'band' : 'criterion',
   );
   const criteriaForModel = stableCriteria?.text || null;
   const hasCriteria = !!(criteriaForModel && criteriaForModel.trim());
+  const guidanceInput = opts.feedbackGuidance ?? opts.teacherNotes;
+  const guidanceScope = { questionId: question.id };
+  const compiledGuidance = compileFeedbackGuidance(guidanceInput, {
+    target: guidanceScope,
+    sources: {
+      taskSource: taskDescription,
+      criteriaSource: criteriaForModel,
+      draft: answerText,
+    },
+  });
 
   // A blank answer gets an empty (ok) result — no LLM call, mirrors the maths
   // multi-part blank-part behaviour.
@@ -177,7 +204,9 @@ export async function generateQuestionFeedback(opts: GenerateQuestionFeedbackOpt
         user: buildShortAnswerUser({
           taskDescription,
           criteriaText: criteriaForModel,
-          teacherNotes: opts.teacherNotes,
+          feedbackGuidance: guidanceInput,
+          guidanceScope,
+          questionId: question.id,
           outcomes: opts.outcomes,
           priorDrafts: opts.priorDrafts,
           draftVersion: opts.draftVersion,
@@ -185,9 +214,13 @@ export async function generateQuestionFeedback(opts: GenerateQuestionFeedbackOpt
         }),
         label: 'multi:short',
         draft: answerText,
-        hiddenText: opts.teacherNotes,
+        hiddenText: compiledGuidance.hiddenText,
         taskSource: taskDescription,
         criteriaSource: criteriaForModel,
+        outcomesSource: opts.outcomes.join('\n'),
+        expectedOutcomeIds: opts.outcomeIds,
+        feedbackGuidance: guidanceInput,
+        guidanceScope,
         expectedCriterionIds: stableCriteria?.ids || [],
         criteriaExpected: hasCriteria,
         maxActions: question.marks <= 2 ? 1 : question.marks <= 4 ? 2 : 3,
@@ -211,6 +244,12 @@ export async function generateQuestionFeedback(opts: GenerateQuestionFeedbackOpt
       log(err, 'multi-short');
       return emptyResult(question, depth, false);
     }
+    const extracted = extractTeacherTrace(v, {
+      guidanceIds: compiledGuidance.guidanceIds,
+      outcomeIds: opts.outcomeIds,
+      draft: answerText,
+    });
+    v = extracted.studentValue;
     return {
       ...v,
       question_id: question.id,
@@ -233,6 +272,7 @@ export async function generateQuestionFeedback(opts: GenerateQuestionFeedbackOpt
         fallback_from: providerMeta?.fallback_from || null,
       },
       skill_assessment: [],
+      _teacher_trace: extracted.trace,
     };
   }
 
@@ -252,7 +292,8 @@ export async function generateQuestionFeedback(opts: GenerateQuestionFeedbackOpt
         criteria: [],
         criteriaText: criteriaForModel || undefined,
         studentText: answerText,
-        teacherNotes: opts.teacherNotes || undefined,
+        feedbackGuidance: guidanceInput,
+        guidanceScope,
         taskType: opts.taskType || undefined,
         priorDrafts: opts.priorDrafts && opts.priorDrafts.length ? opts.priorDrafts : undefined,
         draftVersion: opts.draftVersion,
@@ -261,10 +302,14 @@ export async function generateQuestionFeedback(opts: GenerateQuestionFeedbackOpt
       }),
       label: 'multi:holistic',
       draft: answerText,
-      hiddenText: opts.teacherNotes,
+      hiddenText: compiledGuidance.hiddenText,
       criteriaExpected: hasCriteria,
       taskSource: taskDescription,
       criteriaSource: criteriaForModel,
+      outcomesSource: opts.outcomes.join('\n'),
+      expectedOutcomeIds: opts.outcomeIds,
+      feedbackGuidance: guidanceInput,
+      guidanceScope,
       expectedCriterionIds: stableCriteria?.ids || [],
       isRevision: !!(opts.priorDrafts && opts.priorDrafts.length),
       allowFallback: true,
@@ -274,7 +319,12 @@ export async function generateQuestionFeedback(opts: GenerateQuestionFeedbackOpt
     return emptyResult(question, depth, false);
   }
 
-  const h = generated.value;
+  const extracted = extractTeacherTrace(generated.value as Record<string, any>, {
+    guidanceIds: compiledGuidance.guidanceIds,
+    outcomeIds: opts.outcomeIds,
+    draft: answerText,
+  });
+  const h = extracted.studentValue as any;
   const inline = await generateInlineSuggestions(client, {
       taskDescription,
       taskVerbs: taskVerbs.length ? taskVerbs : undefined,
@@ -323,6 +373,7 @@ export async function generateQuestionFeedback(opts: GenerateQuestionFeedbackOpt
       fallback_from: generated.providerResult.fallback_from || null,
     },
     skill_assessment: Array.isArray(skill_assessment) ? skill_assessment : [],
+    _teacher_trace: extracted.trace,
   };
 }
 
