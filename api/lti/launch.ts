@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { findPlatform } from '../../lib/lti/config.js';
 import { consumeNonce } from '../../lib/lti/nonce.js';
 import { verifyPlatformIdToken } from '../../lib/lti/jwt.js';
-import { provisionUser, generateLoginUrl, LtiAccountLinkRequiredError } from '../../lib/lti/user-provision.js';
+import { provisionUser, generateLoginUrlForUser, LtiAccountLinkRequiredError } from '../../lib/lti/user-provision.js';
 import { createLinkRequest } from '../../lib/lti/link.js';
 import { provisionClass, enrolStudent } from '../../lib/lti/course-provision.js';
 import { roleFromLtiRoles } from '../../lib/lti/roles.js';
@@ -147,7 +147,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // launched first. A colleague deep-linking into it would otherwise hit
         // a bare 403 — send them to a page that explains instead.
         if (!provision.isNew && await classOwnedByOther(classId, userResult.userId)) {
-          const loginUrl = await generateLoginUrl(email, `${SITE_ORIGIN}/lti-class-owned.html`);
+          const loginUrl = await generateLoginUrlForUser(userResult.userId, `${SITE_ORIGIN}/lti-class-owned.html`);
           return res.redirect(302, loginUrl);
         }
       }
@@ -160,7 +160,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
 
       const redirectTo = `${SITE_ORIGIN}/lti-deep-link.html?token=${encodeURIComponent(dlToken)}`;
-      const loginUrl = await generateLoginUrl(email, redirectTo);
+      const loginUrl = await generateLoginUrlForUser(userResult.userId, redirectTo);
       return res.redirect(302, loginUrl);
     }
 
@@ -181,7 +181,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // the class owner and would 403 on class-detail. Land them on a page
         // that explains (co-teaching isn't supported yet) instead of an error.
         if (!provision.isNew && await classOwnedByOther(classId, userResult.userId)) {
-          const loginUrl = await generateLoginUrl(email, `${SITE_ORIGIN}/lti-class-owned.html`);
+          const loginUrl = await generateLoginUrlForUser(userResult.userId, `${SITE_ORIGIN}/lti-class-owned.html`);
           return res.redirect(302, loginUrl);
         }
         const nrps = payload[CLAIM_NRPS] as { context_memberships_url?: string } | undefined;
@@ -224,7 +224,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
 
     const target = buildTarget({ isTeacher, classId, task: linkedTask, studentAwaitingTeacherSetup });
-    const loginUrl = await generateLoginUrl(email, `${SITE_ORIGIN}${target}`);
+    const loginUrl = await generateLoginUrlForUser(userResult.userId, `${SITE_ORIGIN}${target}`);
     res.redirect(302, loginUrl);
   } catch (err) {
     // A pre-existing account already uses this email and isn't mapped to this

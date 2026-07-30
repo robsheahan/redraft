@@ -37,12 +37,15 @@ async function waitForMapping(
   canvasUserId: string,
 ): Promise<{ user_id: string; email: string | null } | null> {
   for (let attempt = 0; attempt < 4; attempt++) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('lti_user_mappings')
       .select('user_id, email')
       .eq('platform_id', platformId)
       .eq('canvas_user_id', canvasUserId)
       .maybeSingle();
+    if (error) {
+      throw new Error(`mapping race lookup failed (${error.code}): ${error.message}`, { cause: error });
+    }
     if (data?.user_id) return data as { user_id: string; email: string | null };
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -55,21 +58,31 @@ export async function provisionUser(opts: {
   email: string;
   displayName: string;
   role: ProofReadyRole;
-}): Promise<ProvisionResult> {
-  const supabase = getSupabase();
+}, getClient: typeof getSupabase = getSupabase): Promise<ProvisionResult> {
+  const supabase = getClient();
 
-  const { data: mapping } = await supabase
+  const { data: mapping, error: mappingError } = await supabase
     .from('lti_user_mappings')
     .select('user_id, email')
     .eq('platform_id', opts.platformId)
     .eq('canvas_user_id', opts.canvasUserId)
     .maybeSingle();
+  if (mappingError) {
+    throw new Error(`mapping lookup failed (${mappingError.code}): ${mappingError.message}`, {
+      cause: mappingError,
+    });
+  }
 
   if (mapping?.user_id) {
-    await supabase.from('lti_user_mappings')
+    const { error: touchError } = await supabase.from('lti_user_mappings')
       .update({ last_seen_at: new Date().toISOString() })
       .eq('platform_id', opts.platformId)
       .eq('canvas_user_id', opts.canvasUserId);
+    if (touchError) {
+      throw new Error(`mapping update failed (${touchError.code}): ${touchError.message}`, {
+        cause: touchError,
+      });
+    }
     return { userId: mapping.user_id, email: mapping.email ?? opts.email, isNew: false };
   }
 
@@ -133,15 +146,29 @@ export async function provisionUser(opts: {
   return { userId, email: opts.email, isNew };
 }
 
-export async function generateLoginUrl(email: string, redirectTo: string): Promise<string> {
-  const supabase = getSupabase();
+export async function generateLoginUrlForUser(
+  expectedUserId: string,
+  redirectTo: string,
+  getClient: typeof getSupabase = getSupabase,
+): Promise<string> {
+  const supabase = getClient();
+  const { data: userData, error: userError } = await supabase.auth.admin.getUserById(expectedUserId);
+  if (userError) {
+    throw new Error(`login user lookup failed: ${userError.message}`, { cause: userError });
+  }
+  const canonicalEmail = userData.user?.email?.trim().toLowerCase();
+  if (!canonicalEmail) throw new Error('login user lookup failed: account has no email');
+
   const { data, error } = await supabase.auth.admin.generateLink({
     type: 'magiclink',
-    email,
+    email: canonicalEmail,
     options: { redirectTo },
   });
   if (error || !data.properties?.action_link) {
     throw new Error(`generateLink failed: ${error?.message ?? 'no action_link'}`);
+  }
+  if (data.user.id !== expectedUserId) {
+    throw new Error('generateLink identity mismatch: link was generated for a different user');
   }
   return data.properties.action_link;
 }

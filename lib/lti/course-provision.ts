@@ -1,4 +1,19 @@
 import { getSupabase } from '../auth.js';
+import type { PostgrestError } from '@supabase/supabase-js';
+
+export class StudentEnrolmentError extends Error {
+  readonly code: string;
+  readonly details: string | null;
+  readonly hint: string | null;
+
+  constructor(error: PostgrestError) {
+    super(`class membership upsert failed (${error.code}): ${error.message}`, { cause: error });
+    this.name = 'StudentEnrolmentError';
+    this.code = error.code;
+    this.details = error.details;
+    this.hint = error.hint;
+  }
+}
 
 function randomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -72,9 +87,14 @@ export async function provisionClass(opts: {
   return { classId: created.id as string, isNew: true };
 }
 
-export async function enrolStudent(classId: string, studentId: string): Promise<void> {
-  const supabase = getSupabase();
-  await supabase
+export async function enrolStudent(
+  classId: string,
+  studentId: string,
+  getClient: typeof getSupabase = getSupabase,
+): Promise<void> {
+  const supabase = getClient();
+  const { error } = await supabase
     .from('class_members')
     .upsert({ class_id: classId, student_id: studentId }, { onConflict: 'class_id,student_id' });
+  if (error) throw new StudentEnrolmentError(error);
 }
