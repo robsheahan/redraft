@@ -55,7 +55,7 @@ type StoredFeedbackTaskRoute = {
  */
 export function writtenFeedbackTaskRouteError(task: StoredFeedbackTaskRoute): string | null {
   if (task.task_mode !== 'feedback_task') {
-    return 'AI draft feedback is only available for take-home feedback tasks.';
+    return 'AI draft feedback is only available for Formative Tasks.';
   }
   if (task.subject_type !== 'essay') {
     return 'This task is not a single written-response task. Use the maths feedback route instead.';

@@ -689,7 +689,7 @@
       if (task && task.task_mode === 'marked_task' && task.time_limit_minutes) {
         const _c = submission.over_time_cutoff_index;
         const _over = (typeof _c === 'number' && _c >= 0 && _c < (submission.draft_text || '').length);
-        html += '<div class="exam-note">⏱ Timed exam · ' + e(String(task.time_limit_minutes)) + ' min — '
+        html += '<div class="exam-note">⏱ Timed Summative Task · ' + e(String(task.time_limit_minutes)) + ' min — '
           + (_over ? 'work added after the limit is highlighted below.' : 'submitted within the time limit.') + '</div>';
       }
       html += '<div class="draft-text" id="draftText">' + renderDraftWithAnnotations() + '</div>';
@@ -817,7 +817,7 @@
       html += '</div>';
 
       if (task.time_limit_minutes) {
-        html += '<div class="exam-note">⏱ Timed exam · ' + e(String(task.time_limit_minutes)) + ' min — any work added after the limit is highlighted within each answer.</div>';
+        html += '<div class="exam-note">⏱ Timed Summative Task · ' + e(String(task.time_limit_minutes)) + ' min — any work added after the limit is highlighted within each answer.</div>';
       }
 
       html += '<div class="exam-marking">';
@@ -871,7 +871,7 @@
       html += '</div>';
 
       html += '<div class="card"><h3>Overall comment</h3>';
-      html += '<textarea class="comment-area" id="teacherComment" placeholder="Write your overall feedback for this exam..."></textarea></div>';
+      html += '<textarea class="comment-area" id="teacherComment" placeholder="Write your overall feedback for this Summative Task..."></textarea></div>';
 
       // Markable rows only (submitted for marking / graded), forward only — so
       // no "Save and next" on the last submission or between a student's drafts.

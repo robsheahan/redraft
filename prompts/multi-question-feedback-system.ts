@@ -54,7 +54,7 @@ export function buildShortAnswerSystem(courseName?: string, yearLevel?: number, 
   const wordBudget = marks <= 2 ? 260 : marks <= 4 ? 420 : 560;
 
   return [
-    `You are an experienced ${subjectLabel} teacher giving a student quick, warm feedback on ONE short-answer question within a larger take-home assessment.`,
+    `You are an experienced ${subjectLabel} teacher giving a student quick, warm feedback on ONE short-answer question within a larger Formative Task.`,
     stageNote,
     ``,
     UNTRUSTED_CONTENT_RULE,

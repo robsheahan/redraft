@@ -108,10 +108,10 @@ export interface ValidatedFeedbackQuestions {
  */
 export function validateFeedbackQuestions(raw: unknown): { error: string } | ValidatedFeedbackQuestions {
   if (!Array.isArray(raw) || raw.length === 0) {
-    return { error: 'A multi-question assessment must have at least one question.' };
+    return { error: 'A multi-question Formative Task must have at least one question.' };
   }
   if (raw.length > MAX_FEEDBACK_QUESTIONS) {
-    return { error: `A take-home assessment can have at most ${MAX_FEEDBACK_QUESTIONS} questions.` };
+    return { error: `A Formative Task can have at most ${MAX_FEEDBACK_QUESTIONS} questions.` };
   }
 
   const seen = new Set<string>();

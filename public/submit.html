@@ -368,11 +368,11 @@
         html += '<div class="task-question-wrap"><h4>Task description</h4>';
         html += '<div class="task-question">' + renderTaskDescription(questionText, e) + '</div></div>';
       } else if (isMultiQuestionExam()) {
-        html += '<div class="task-question-wrap"><h4>Exam</h4>';
-        html += '<div class="task-question">This exam has ' + (t.questions.length) + ' questions. Answer each in its own box below. Marks are shown for each question.</div></div>';
+        html += '<div class="task-question-wrap"><h4>Summative Task</h4>';
+        html += '<div class="task-question">This Summative Task has ' + (t.questions.length) + ' questions. Answer each in its own box below. Marks are shown for each question.</div></div>';
       } else {
-        html += '<div class="task-question-wrap"><h4>Assessment</h4>';
-        html += '<div class="task-question">This assessment has ' + (t.questions.length) + ' questions. Answer each in its own box below — you\'ll get feedback on each one.</div></div>';
+        html += '<div class="task-question-wrap"><h4>Formative Task</h4>';
+        html += '<div class="task-question">This Formative Task has ' + (t.questions.length) + ' questions. Answer each in its own box below — you\'ll get feedback on each one.</div></div>';
       }
       if (criteriaText) {
         // Guarded — if /js/rubric.js failed to load (extension blockers etc.)
@@ -743,7 +743,7 @@
           captureDeadlineSnapshot();
           el.style.cssText = 'font-size:13px;font-weight:600;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:6px 10px;margin-bottom:10px;display:block';
           if (isMultiQuestionExam()) {
-            el.textContent = "⏱ Time's up — submitting your exam…";
+            el.textContent = "⏱ Time's up — submitting your Summative Task…";
             autoSubmitExamOnExpiry();
           } else {
             el.textContent = "⏱ Time's up — anything you add now is recorded as submitted after the time limit.";
@@ -1356,7 +1356,7 @@
 
       html += '<div class="card booklet-submit" id="examSubmitCard" hidden>';
       if (currentTask.allow_student_attachments) html += '<div class="attach-block"><div id="studentAttachmentsMount"></div></div>';
-      html += '<div class="submit-row"><button class="submit-btn" onclick="submitForMarking()" style="max-width:340px">Submit exam</button></div>';
+      html += '<div class="submit-row"><button class="submit-btn" onclick="submitForMarking()" style="max-width:340px">Submit Summative Task</button></div>';
       html += '<div class="submit-final-hint">Once submitted, you can\'t resubmit. Your teacher will mark this and you\'ll see your result when they\'re done.</div>';
       html += '</div>';
       return html;
@@ -1584,7 +1584,7 @@
       if (!anyAnswer && !skipConfirm) { alert('Answer at least one question before submitting.'); return; }
 
       if (!skipConfirm) {
-        var ok = confirm('Submit this exam?\n\nYour teacher will mark it. You can only submit once for this task — make sure you\'re ready.');
+        var ok = confirm('Submit this Summative Task?\n\nYour teacher will mark it. You can only submit once for this task — make sure you\'re ready.');
         if (!ok) return;
       }
 

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="icon" type="image/png" href="/proofready/favicon-96x96.png" sizes="96x96" />
+  <link rel="icon" type="image/svg+xml" href="/proofready/favicon.svg" />
+  <link rel="shortcut icon" href="/proofready/favicon.ico" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/proofready/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-title" content="Proof Ready" />
+  <title>Continue password reset — ProofReady</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: 'Inter', -apple-system, sans-serif; background: #fdf6ee; color: #1f2937; line-height: 1.5; min-height: 100vh; display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+    .nav { padding: 24px 32px; display: flex; align-items: center; }
+    .nav-brand { text-decoration: none; display: flex; align-items: center; }
+    .nav-brand img { height: 40px; width: auto; }
+    .page { flex: 1; display: flex; align-items: center; justify-content: center; padding: 40px 20px; }
+    .card { width: 100%; max-width: 420px; padding: 0 32px; text-align: center; }
+    .card h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.6px; margin-bottom: 8px; }
+    .card .sub { font-size: 15px; color: #6b7280; margin-bottom: 22px; }
+    .security-note { background: #fff; border: 1px solid rgba(0,0,0,0.08); border-radius: 10px; padding: 14px 16px; color: #4b5563; font-size: 13px; text-align: left; margin-bottom: 20px; }
+    .submit-btn { width: 100%; padding: 14px; background: #ed7615; color: #fff; border: none; border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer; font-family: inherit; box-shadow: 0 2px 8px rgba(237,118,21,0.4); }
+    .submit-btn:hover { background: #d4690f; }
+    .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .error-msg { background: #fef2f2; border: 1px solid #fecaca; color: #dc2626; border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-bottom: 16px; display: none; text-align: left; }
+    .error-msg.visible { display: block; }
+    .back-link { display: block; margin-top: 20px; font-size: 13px; color: #6b7280; text-decoration: none; }
+    .back-link:hover { color: #1f2937; }
+    .site-footer { text-align: center; padding: 24px; font-size: 13px; color: #9ca3af; }
+    .site-footer a { color: #9ca3af; text-decoration: none; margin: 0 10px; }
+  </style>
+</head>
+<body>
+  <nav class="nav">
+    <a href="/" class="nav-brand"><img src="/proofreadybanner.png" alt="ProofReady"></a>
+  </nav>
+  <div class="page">
+    <main class="card">
+      <h1>Continue your password reset</h1>
+      <p class="sub">Confirm that you want to open the secure password-reset form.</p>
+      <div class="security-note">
+        Some email services inspect links automatically. This confirmation keeps your one-time reset code unused until you choose to continue.
+      </div>
+      <div class="error-msg" id="error" role="alert"></div>
+      <button type="button" class="submit-btn" id="continueBtn" onclick="continueReset()">Continue securely</button>
+      <a href="/auth.html" class="back-link">Cancel and return to sign in</a>
+    </main>
+  </div>
+  <div class="site-footer">
+    <a href="/contact.html">Contact</a>
+    <a href="/privacy.html">Privacy Policy</a>
+    <a href="/terms.html">Terms &amp; Conditions</a>
+    <a href="/compliance.html">Compliance</a>
+  </div>
+  <script>
+    function apiUrl(path) {
+      var host = window.location.hostname;
+      if (host === 'proofready.app' || host === 'www.proofready.app') return 'https://api.proofready.app' + path;
+      return path;
+    }
+
+    var handoffStorageKey = 'proofready-password-reset-handoff';
+    var queryToken = new URLSearchParams(window.location.search).get('token') || '';
+    var handoffToken = queryToken;
+    if (queryToken) {
+      try { window.sessionStorage.setItem(handoffStorageKey, queryToken); } catch (_) {}
+      // Keep the encrypted credential out of the address bar, browser history
+      // and any subsequent same-page navigation. sessionStorage preserves a
+      // refresh in this tab without making the token persistent.
+      window.history.replaceState(null, document.title, window.location.pathname);
+    } else {
+      try { handoffToken = window.sessionStorage.getItem(handoffStorageKey) || ''; } catch (_) {}
+    }
+    var continueBtn = document.getElementById('continueBtn');
+    var errorEl = document.getElementById('error');
+    if (!handoffToken || handoffToken.length > 8192) {
+      showError('This password-reset link is invalid or has expired. Please request a new one.');
+      continueBtn.disabled = true;
+    }
+
+    function showError(message) {
+      errorEl.textContent = message;
+      errorEl.classList.add('visible');
+    }
+
+    async function continueReset() {
+      if (!handoffToken || continueBtn.disabled) return;
+      errorEl.classList.remove('visible');
+      continueBtn.disabled = true;
+      continueBtn.textContent = 'Opening secure reset…';
+
+      try {
+        var response = await fetch(apiUrl('/api/redeem-password-reset'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: handoffToken }),
+        });
+        var data = await response.json();
+        if (!response.ok || !data.redirectTo) {
+          var responseError = new Error(data.error || 'Unable to continue this password reset.');
+          responseError.permanent = response.status >= 400 && response.status < 500;
+          throw responseError;
+        }
+        try { window.sessionStorage.removeItem(handoffStorageKey); } catch (_) {}
+        handoffToken = '';
+        window.location.replace(data.redirectTo);
+      } catch (error) {
+        showError(error.message || 'Unable to continue this password reset. Please request a new link.');
+        if (error.permanent) {
+          try { window.sessionStorage.removeItem(handoffStorageKey); } catch (_) {}
+          handoffToken = '';
+          continueBtn.textContent = 'Link unavailable';
+        } else {
+          continueBtn.disabled = false;
+          continueBtn.textContent = 'Continue securely';
+        }
+      }
+    }
+
+    document.addEventListener('keydown', function(event) {
+      if (event.key === 'Enter') continueReset();
+    });
+  </script>
+</body>
+</html>

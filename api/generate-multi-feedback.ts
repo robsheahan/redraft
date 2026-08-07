@@ -224,7 +224,7 @@ export default withHandler({ methods: ['POST'], label: 'generate-multi-feedback'
   if (!task) return res.status(404).json({ error: 'Task not found.' });
   if (!task.published_at) return res.status(400).json({ error: 'This task is a draft and not yet open for submissions.' });
   if (!isFeedbackQuestionsTask(task)) {
-    return res.status(400).json({ error: 'This task is not a multi-question take-home assessment.' });
+    return res.status(400).json({ error: 'This task is not a multi-question Formative Task.' });
   }
   const { data: membership } = await supabase
     .from('class_members')

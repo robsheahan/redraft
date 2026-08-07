@@ -90,10 +90,10 @@ export interface ValidatedQuestions {
  */
 export function validateExamQuestions(raw: unknown): { error: string } | ValidatedQuestions {
   if (!Array.isArray(raw) || raw.length === 0) {
-    return { error: 'An exam must have at least one question.' };
+    return { error: 'A Summative Task must have at least one question.' };
   }
   if (raw.length > MAX_QUESTIONS) {
-    return { error: `An exam can have at most ${MAX_QUESTIONS} questions.` };
+    return { error: `A Summative Task can have at most ${MAX_QUESTIONS} questions.` };
   }
 
   const seenQuestionIds = new Set<string>();

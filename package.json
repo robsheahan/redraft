@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test-static": "node --import tsx test/static-invariants.ts && node --import tsx test/persistence-versioning.ts && node --import tsx test/health-liveness.ts",
+    "test-static": "node --import tsx test/static-invariants.ts && node --import tsx test/persistence-versioning.ts && node --import tsx test/health-liveness.ts && node --import tsx test/password-reset-handoff.ts",
     "test-task-update": "node --import tsx test/task-update-activity.ts && node --import tsx test/task-context.ts",
     "test-grading-validation": "node --import tsx test/grading-validation.ts",
     "test-authoring-controls": "node --import tsx test/feedback-guidance.ts && node --import tsx test/criteria-generation.ts && node --import tsx test/task-outcomes.ts && node --import tsx test/outcome-catalogue.ts && node --import tsx test/outcome-selector.ts && node --import tsx test/rubric-parser-hardening.ts && node --import tsx test/guidance-skill-isolation.ts && node --import tsx test/teacher-controls-efficacy.ts && node --import tsx test/authoring-preflight.ts && node --import tsx test/preview-feedback-route.ts",

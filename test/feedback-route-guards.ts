@@ -70,7 +70,7 @@ assert.match(
     subject_type: 'essay',
     questions: null,
   }) || '',
-  /only available for take-home feedback tasks/i,
+  /only available for Formative Tasks/i,
 );
 assert.match(
   writtenFeedbackTaskRouteError({
@@ -112,7 +112,7 @@ assert.match(
     subject_type: 'maths',
     questions: null,
   }) || '',
-  /only available for take-home feedback tasks/i,
+  /only available for Formative Tasks/i,
 );
 assert.match(
   mathsFeedbackTaskRouteError({
