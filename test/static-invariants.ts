@@ -482,6 +482,21 @@ const authoringPreflightBrowser = read('public/js/authoring-preflight.js');
 const newTaskAuthoringPage = read('public/new-task.html');
 const taskDetailAuthoringPage = read('public/task-detail.html');
 assert.match(
+  newTaskAuthoringPage,
+  /data-kind="take_home">Formative Task<\/button>/,
+  'the feedback assessment option must use the Formative Task label',
+);
+assert.match(
+  newTaskAuthoringPage,
+  /data-kind="in_class_exam">Summative Task<\/button>/,
+  'the marked assessment option must use the Summative Task label',
+);
+assert.doesNotMatch(
+  newTaskAuthoringPage,
+  />Take-home assessment<|>In-class exam</,
+  'the old assessment subtype labels must not be shown on the new-task page',
+);
+assert.match(
   authoringPreflightBrowser,
   /function evaluate\(options\)[\s\S]+function messageFor\(result, actionLabel\)[\s\S]+function renderSummary\(mount, result\)/,
   'the shared publication preflight must expose deterministic evaluation, confirmation copy, and a compact summary renderer',

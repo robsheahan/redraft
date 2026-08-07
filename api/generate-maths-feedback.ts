@@ -84,7 +84,7 @@ type StoredMathsFeedbackTaskRoute = {
 /** Restrict the maths generator to its take-home-feedback route family. */
 export function mathsFeedbackTaskRouteError(task: StoredMathsFeedbackTaskRoute): string | null {
   if (task.task_mode !== 'feedback_task') {
-    return 'AI draft feedback is only available for take-home feedback tasks.';
+    return 'AI draft feedback is only available for Formative Tasks.';
   }
   if (task.subject_type !== 'maths') {
     return 'This task is not a maths task. Use the written feedback route instead.';

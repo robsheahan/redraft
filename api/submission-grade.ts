@@ -147,7 +147,7 @@ function capturedExamQuestionCriteria(
     return { questions: [] };
   }
   if (!Array.isArray(context.questions)) {
-    return { error: 'This marked submission has no captured exam questions.' };
+    return { error: 'This marked submission has no captured Summative Task questions.' };
   }
 
   const answerRows = Array.isArray(answers) ? answers : [];
@@ -221,7 +221,7 @@ export function validateExamCriterionMarks(
   if (!captured.questions.length) {
     if (rawCriterionMarks !== null && rawCriterionMarks !== undefined) {
       return {
-        error: 'This exam submission has no captured per-question criteria to mark.',
+        error: 'This Summative Task submission has no captured per-question criteria to mark.',
       };
     }
     return { criterionMarks: null, questionMarks: rawQuestionMarks };

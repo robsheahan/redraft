@@ -227,7 +227,7 @@ export default withHandler({ methods: ['POST'], label: 'submit-for-marking' }, a
       // there are MC questions, an unstored tally line so the skill read accounts
       // for objective performance while weighting toward the written answers.
       const haikuQuestion = isExamSubmission
-        ? `In-class exam (${processedExam!.answers.length} questions)`
+        ? `Summative Task (${processedExam!.answers.length} questions)`
         : effectiveQuestion;
       const haikuDraft = (isExamSubmission && processedExam && processedExam.mcTotal > 0)
         ? `[Multiple choice: ${processedExam.mcCorrect}/${processedExam.mcTotal} correct — weight the skill read toward the written answers below.]\n\n${draftText}`

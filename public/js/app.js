@@ -14,6 +14,12 @@
       environment: host.indexOf('proofready.app') >= 0 ? 'production' : 'preview',
       tracesSampleRate: 0,
       sendDefaultPii: false,
+      // CefSharp-based email security scanners can reject an internal bridge
+      // call while previewing links. It is not an application exception and
+      // must not page us. Keep this scoped to the scanner's exact signature.
+      ignoreErrors: [
+        /Object Not Found Matching Id:\d+,\s*MethodName:(?:update|simulateEvent),\s*ParamCount:\d+/i,
+      ],
     });
   };
   document.head.appendChild(s);

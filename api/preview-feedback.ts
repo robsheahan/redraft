@@ -100,7 +100,7 @@ export default withHandler(
     }
     if (task.task_mode !== 'feedback_task' || task.subject_type !== 'essay') {
       return res.status(400).json({
-        error: 'Sample feedback preview is currently available for written take-home feedback tasks.',
+        error: 'Sample feedback preview is currently available for written Formative Tasks.',
       });
     }
 

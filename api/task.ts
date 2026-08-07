@@ -608,7 +608,7 @@ async function handleCreate(req: VercelRequest, res: VercelResponse) {
       feedbackQuestions = v.questions;
       questionsTotalMarks = v.totalMarks;
     } else {
-      return res.status(400).json({ error: 'Multiple questions are only available on an assessment or in-class exam.' });
+      return res.status(400).json({ error: 'Multiple questions are only available on a Formative or Summative Task.' });
     }
   }
   let storedQuestions: Array<ExamQuestion | FeedbackQuestion> | null =
@@ -1065,7 +1065,7 @@ async function handleUpdate(req: VercelRequest, res: VercelResponse) {
       } else if (newMode === 'feedback_task') {
         validated = validateFeedbackQuestions(questions);
       } else {
-        return res.status(400).json({ error: 'Multiple questions are only available on an assessment or in-class exam.' });
+        return res.status(400).json({ error: 'Multiple questions are only available on a Formative or Summative Task.' });
       }
       if ('error' in validated) return res.status(400).json({ error: validated.error });
       if (newMode === 'feedback_task') {

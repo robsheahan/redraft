@@ -1,15 +1,21 @@
 import { createHash } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabase } from '../lib/auth.js';
+import {
+  createPasswordResetHandoff,
+  passwordResetHandoffSecret,
+  resolvePasswordResetSiteOrigin,
+} from '../lib/password-reset-handoff.js';
 import { checkAndLogRateLimit } from '../lib/rate-limit.js';
 import { withHandler } from '../lib/with-handler.js';
 
 /**
  * Send a password-reset email.
  *
- * Preferred path: generate a recovery link with the service role and deliver it
- * via Resend (the same provider the rest of the app uses) — reliable, branded,
- * and not subject to Supabase's heavily rate-limited default email service.
+ * Preferred path: generate a recovery link with the service role, encrypt it
+ * inside a short-lived ProofReady handoff, and deliver the handoff via Resend.
+ * Email security scanners can inspect the handoff page without consuming
+ * Supabase's one-time recovery credential.
  *
  * Fallback (no RESEND_API_KEY): Supabase's built-in resetPasswordForEmail.
  *
@@ -54,9 +60,10 @@ export default withHandler({ methods: ['POST'], auth: 'none', label: 'request-pa
     return res.status(429).json({ error: rate.reason || 'Too many reset requests. Please try again later.' });
   }
 
-  const origin = (req.headers.origin as string)
-    || process.env.SUPABASE_SITE_URL
-    || 'https://proofready.app';
+  const origin = resolvePasswordResetSiteOrigin(
+    req.headers.origin as string | undefined,
+    process.env.SUPABASE_SITE_URL || process.env.SITE_ORIGIN,
+  );
   const redirectTo = `${origin.replace(/\/$/, '')}/reset.html`;
   const resendKey = process.env.RESEND_API_KEY;
 
@@ -73,7 +80,13 @@ export default withHandler({ methods: ['POST'], auth: 'none', label: 'request-pa
       // (anti-enumeration). Only send when we actually got a link.
       const link = data?.properties?.action_link;
       if (!error && link) {
-        await sendResetEmail(resendKey, normalisedEmail, link);
+        const handoffToken = createPasswordResetHandoff(
+          link,
+          passwordResetHandoffSecret(),
+          process.env.SUPABASE_URL!,
+        );
+        const handoffLink = `${origin}/reset-link.html?token=${encodeURIComponent(handoffToken)}`;
+        await sendResetEmail(resendKey, normalisedEmail, handoffLink);
       } else if (error) {
         console.warn('[request-password-reset] generateLink:', error.message);
       }
@@ -103,6 +116,8 @@ async function sendResetEmail(apiKey: string, to: string, link: string): Promise
 Reset your password using this link:
 ${link}
 
+After opening the link, choose Continue securely to open the reset form.
+
 If you didn't request this, you can safely ignore this email — your password won't change. This link expires in 1 hour.
 
 — ProofReady`;
@@ -116,6 +131,7 @@ If you didn't request this, you can safely ignore this email — your password w
   <p style="font-size:13px;color:#6b7280">Or paste this link into your browser:<br>
     <a href="${link}" style="color:#ed7615;word-break:break-all">${link}</a>
   </p>
+  <p style="font-size:13px;color:#6b7280">After opening the link, choose <strong>Continue securely</strong> to open the reset form.</p>
   <hr style="border:none;border-top:1px solid #eee;margin:20px 0">
   <p style="font-size:12.5px;color:#9ca3af">If you didn't request this, you can safely ignore this email — your password won't change. This link expires in 1 hour.</p>
 </div>`;

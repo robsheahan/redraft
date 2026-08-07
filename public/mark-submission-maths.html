@@ -310,7 +310,7 @@
         const _lines = Array.isArray(submission.working_lines) ? submission.working_lines : [];
         const _c = submission.over_time_cutoff_index;
         const _over = (typeof _c === 'number' && _c >= 0 && _c < _lines.length);
-        html += '<div class="exam-note">⏱ Timed exam · ' + e(String(task.time_limit_minutes)) + ' min — '
+        html += '<div class="exam-note">⏱ Timed Summative Task · ' + e(String(task.time_limit_minutes)) + ' min — '
           + (_over ? 'lines added after the limit are highlighted below.' : 'submitted within the time limit.') + '</div>';
       }
       html += '<div id="workingBlock">' + (isMultipart ? renderMultipartWorking() : renderWorking()) + '</div>';
